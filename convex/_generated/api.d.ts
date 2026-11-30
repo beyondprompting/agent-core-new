@@ -134,6 +134,7 @@ import type * as qaVisual_importPool from "../qaVisual/importPool.js";
 import type * as qaVisual_importRead from "../qaVisual/importRead.js";
 import type * as qaVisual_imports from "../qaVisual/imports.js";
 import type * as qaVisual_mappingChoices from "../qaVisual/mappingChoices.js";
+import type * as qaVisual_mappingReviews from "../qaVisual/mappingReviews.js";
 import type * as qaVisual_mediaHttp from "../qaVisual/mediaHttp.js";
 import type * as qaVisual_model_clientBrief from "../qaVisual/model/clientBrief.js";
 import type * as qaVisual_model_collaboration from "../qaVisual/model/collaboration.js";
@@ -144,6 +145,7 @@ import type * as qaVisual_model_importContracts from "../qaVisual/model/importCo
 import type * as qaVisual_model_importProgress from "../qaVisual/model/importProgress.js";
 import type * as qaVisual_model_linking from "../qaVisual/model/linking.js";
 import type * as qaVisual_model_mapping from "../qaVisual/model/mapping.js";
+import type * as qaVisual_model_mappingReview from "../qaVisual/model/mappingReview.js";
 import type * as qaVisual_model_mappingStatus from "../qaVisual/model/mappingStatus.js";
 import type * as qaVisual_model_normalize from "../qaVisual/model/normalize.js";
 import type * as qaVisual_model_offers from "../qaVisual/model/offers.js";
@@ -332,6 +334,7 @@ declare const fullApi: ApiFromModules<{
   "qaVisual/importRead": typeof qaVisual_importRead;
   "qaVisual/imports": typeof qaVisual_imports;
   "qaVisual/mappingChoices": typeof qaVisual_mappingChoices;
+  "qaVisual/mappingReviews": typeof qaVisual_mappingReviews;
   "qaVisual/mediaHttp": typeof qaVisual_mediaHttp;
   "qaVisual/model/clientBrief": typeof qaVisual_model_clientBrief;
   "qaVisual/model/collaboration": typeof qaVisual_model_collaboration;
@@ -342,6 +345,7 @@ declare const fullApi: ApiFromModules<{
   "qaVisual/model/importProgress": typeof qaVisual_model_importProgress;
   "qaVisual/model/linking": typeof qaVisual_model_linking;
   "qaVisual/model/mapping": typeof qaVisual_model_mapping;
+  "qaVisual/model/mappingReview": typeof qaVisual_model_mappingReview;
   "qaVisual/model/mappingStatus": typeof qaVisual_model_mappingStatus;
   "qaVisual/model/normalize": typeof qaVisual_model_normalize;
   "qaVisual/model/offers": typeof qaVisual_model_offers;

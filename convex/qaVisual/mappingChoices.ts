@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "../_generated/server";
+import { mutation, query, type QueryCtx } from "../_generated/server";
+import type { Id } from "../_generated/dataModel";
 import { requireCampaign } from "./access";
 
 /**
@@ -16,6 +17,23 @@ const choice = v.object({
   scope: v.optional(v.union(v.literal("campaign"), v.literal("client"))),
 });
 
+function saved(
+  ctx: QueryCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+  csvFileId: string,
+  csvVersion: string,
+) {
+  return ctx.db
+    .query("qaVisualMappingChoices")
+    .withIndex("by_csv", (q) =>
+      q
+        .eq("campaignId", campaignId)
+        .eq("csvFileId", csvFileId)
+        .eq("csvVersion", csvVersion),
+    )
+    .unique();
+}
+
 /** The saved choices, only when they were made on the CSV version the panel shows. */
 export const get = query({
   args: {
@@ -25,13 +43,8 @@ export const get = query({
   },
   handler: async (ctx, { campaignId, csvFileId, csvVersion }) => {
     await requireCampaign(ctx, campaignId, { draft: true });
-    const row = await ctx.db
-      .query("qaVisualMappingChoices")
-      .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
-      .unique();
-    return row && row.csvFileId === csvFileId && row.csvVersion === csvVersion
-      ? row.choices
-      : [];
+    const row = await saved(ctx, campaignId, csvFileId, csvVersion);
+    return row?.choices ?? [];
   },
 });
 
@@ -41,18 +54,26 @@ export const save = mutation({
     csvFileId: v.string(),
     csvVersion: v.string(),
     choices: v.array(choice),
+    merge: v.optional(v.boolean()),
   },
-  handler: async (ctx, { campaignId, csvFileId, csvVersion, choices }) => {
+  handler: async (
+    ctx,
+    { campaignId, csvFileId, csvVersion, choices, merge },
+  ) => {
     const { user } = await requireCampaign(ctx, campaignId, { draft: true });
     if (
       choices.length > MAX ||
       choices.some((c) => c.piece.length > 500 || (c.order?.length ?? 0) > 200)
     )
       throw new ConvexError("Demasiadas elecciones para guardar.");
-    const row = await ctx.db
-      .query("qaVisualMappingChoices")
-      .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
-      .unique();
+    const row = await saved(ctx, campaignId, csvFileId, csvVersion);
+    if (merge && row) {
+      const next = new Map(row.choices.map((c) => [c.piece, c]));
+      for (const c of choices) next.set(c.piece, c);
+      choices = [...next.values()];
+      if (choices.length > MAX)
+        throw new ConvexError("Demasiadas elecciones para guardar.");
+    }
     if (!choices.length) {
       if (row) await ctx.db.delete(row._id);
       return;

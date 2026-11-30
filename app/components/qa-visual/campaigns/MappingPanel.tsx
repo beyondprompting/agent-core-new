@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
-import type { FunctionArgs, FunctionReturnType } from "convex/server";
+import type { Proposal } from "@/convex/qaVisual/model/mappingReview";
+import type { FunctionArgs } from "convex/server";
 import {
   AlertCircle,
   ArrowRight,
@@ -14,6 +15,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Square,
   Undo2,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
@@ -33,10 +35,7 @@ type Ready = Extract<Mapping, { status: "ready" }>;
 type Problem = Ready["problems"][number];
 type Candidate = NonNullable<Problem["candidates"]>[number];
 type Row = Ready["freeRows"][number];
-type Review = FunctionReturnType<
-  typeof api.qaVisual.campaignRegistration.reviewMapping
->;
-type Suggestion = Review["suggestions"][number];
+type Suggestion = Proposal & { failed?: boolean };
 type Edit = FunctionArgs<
   typeof api.qaVisual.campaignRegistration.applyCsvFix
 >["edits"][number];
@@ -76,10 +75,6 @@ const stateName: Record<PieceState, string> = {
 };
 
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
-/** Pieces per request to Gemini and requests at the same time (REVIEW_BATCH on the server). */
-const BATCH = 15;
-const PARALLEL = 3;
-
 /** Start shared by every name, cut at an underscore, shown once above the list. */
 function commonPrefix(names: string[]) {
   if (names.length < 2) return "";
@@ -181,8 +176,7 @@ function choiceEdits(
     if (choice.csvLine !== undefined) {
       const row = rows.find((r) => r.csvLine === choice.csvLine);
       if (!row) return [];
-      const fromAi =
-        suggestion?.csvLine === row.csvLine && suggestion.edits.length > 0;
+      const fromAi = suggestion?.csvLine === row.csvLine && suggestion.hasEdits;
       return [
         {
           csvLine: row.csvLine,
@@ -201,8 +195,7 @@ function choiceEdits(
       const order = problem.candidates?.find((c) => c.row === choice.order);
       const csvLine = problem.csvLines?.[0];
       if (!order || !csvLine) return [];
-      const fromAi =
-        suggestion?.order === order.row && suggestion.edits.length > 0;
+      const fromAi = suggestion?.order === order.row && suggestion.hasEdits;
       return order.differences.map((d) => ({
         csvLine,
         column: d.column,
@@ -304,9 +297,8 @@ export function MappingPanel({
   onChanged: (inspection?: FolderInspection) => void;
 }) {
   const where = { campaignId };
-  const reviewMapping = useAction(
-    api.qaVisual.campaignRegistration.reviewMapping,
-  );
+  const startReview = useMutation(api.qaVisual.mappingReviews.start);
+  const stopReview = useMutation(api.qaVisual.mappingReviews.stop);
   const check = useAction(api.qaVisual.campaignRegistration.checkCsvFix);
   const apply = useAction(api.qaVisual.campaignRegistration.applyCsvFix);
   const approve = useAction(
@@ -321,21 +313,27 @@ export function MappingPanel({
   const equivalences = useQuery(api.qaVisual.equivalences.list, {
     campaignId,
   });
-  const saveChoices = useMutation(api.qaVisual.mappingChoices.save);
+  const saveChoices = useMutation(
+    api.qaVisual.mappingChoices.save,
+  ).withOptimisticUpdate((store, args) => {
+    const { campaignId, csvFileId, csvVersion } = args;
+    const key = { campaignId, csvFileId, csvVersion };
+    const current = store.getQuery(api.qaVisual.mappingChoices.get, key);
+    if (!current) return;
+    const next = new Map(current.map((c) => [c.piece, c]));
+    for (const choice of args.choices) next.set(choice.piece, choice);
+    store.setQuery(api.qaVisual.mappingChoices.get, key, [...next.values()]);
+  });
   const [pending, setPending] = useState<
-    "check" | "apply" | "exclude" | "approve" | "refresh" | null
+    | "check"
+    | "apply"
+    | "exclude"
+    | "approve"
+    | "refresh"
+    | "start"
+    | "stop"
+    | null
   >(null);
-  // Gemini answers arrive by batches and are shown as they come.
-  const [suggestions, setSuggestions] = useState<Map<string, Suggestion>>(
-    () => new Map(),
-  );
-  const [reviewing, setReviewing] = useState<{
-    queue: Set<string>;
-    done: number;
-    total: number;
-  }>();
-  const [aiModel, setAiModel] = useState<string>();
-  const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [checked, setChecked] = useState<{
     key: string;
     errors?: string[];
@@ -352,68 +350,75 @@ export function MappingPanel({
   const [query, setQuery] = useState("");
   // Search and «Ver todas» of the rows offered to one piece.
   const [picker, setPicker] = useState({ piece: "", text: "", all: false });
-  const busy = disabled || Boolean(pending);
-  // While Gemini reviews, pieces can be browsed and chosen, but nothing is verified or written.
-  const locked = busy || Boolean(reviewing);
-  const choicesRef = useRef(choices);
-  choicesRef.current = choices;
-  // Pieces whose choice came from Gemini: a new review may replace it, a manual one never.
-  const fromGemini = useRef(new Set<string>());
-  const alive = useRef(true);
-  useEffect(
-    () => () => {
-      alive.current = false;
-    },
-    [],
-  );
-  useEffect(() => {
-    onBusy(Boolean(pending) || Boolean(reviewing));
-  }, [pending, reviewing, onBusy]);
-
   const ready = mapping.status === "ready" ? mapping : undefined;
-
-  // Choices are saved as they are made and come back when the panel opens again on the
-  // same CSV version, so closing the dialog loses nothing.
-  const csvFile = ready
-    ? { csvFileId: selection.csvFileId ?? "", csvVersion: ready.csv.version }
-    : undefined;
-  const csvKey = csvFile ? JSON.stringify(csvFile) : "";
+  const csvFile =
+    ready && selection.csvFileId
+      ? { csvFileId: selection.csvFileId, csvVersion: ready.csv.version }
+      : undefined;
+  const review = useQuery(
+    api.qaVisual.mappingReviews.current,
+    csvFile
+      ? { campaignId, selection, csvVersion: csvFile.csvVersion }
+      : "skip",
+  );
+  const reviewing = review?.status === "running" ? review : undefined;
   const saved = useQuery(
     api.qaVisual.mappingChoices.get,
     csvFile ? { campaignId, ...csvFile } : "skip",
   );
-  const restored = useRef("");
-  const lastSaved = useRef("");
+  const loadingReview =
+    Boolean(csvFile) && (review === undefined || saved === undefined);
+  const busy = disabled || Boolean(pending) || loadingReview;
+  const locked = busy || Boolean(reviewing);
+  const mappingBusy = Boolean(pending) || Boolean(reviewing) || loadingReview;
   useEffect(() => {
-    if (!saved || !ready || restored.current === csvKey) return;
-    // Another CSV version: its lines may have moved, so earlier choices do not apply.
-    const changed = Boolean(restored.current);
-    restored.current = csvKey;
-    const list = saved.map(({ piece, ...choice }) => ({ piece, ...choice }));
-    lastSaved.current = JSON.stringify(list);
-    const open = new Set(ready.problems.map((p) => p.piece));
-    if (changed) fromGemini.current.clear();
-    const next = changed ? {} : { ...choicesRef.current };
-    for (const { piece, ...choice } of saved)
-      if (open.has(piece) && !next[piece]) next[piece] = choice;
-    choicesRef.current = next;
-    setChoices(next);
-  }, [saved, ready, csvKey]);
-  useEffect(() => {
-    if (!csvFile || restored.current !== csvKey) return;
-    const list = Object.entries(choices).map(([piece, choice]) => ({
-      piece,
-      ...choice,
-    }));
-    const key = JSON.stringify(list);
-    if (key === lastSaved.current) return;
-    lastSaved.current = key;
-    // Saving is a convenience: a failure must not interrupt the work in the panel.
-    saveChoices({ campaignId, ...csvFile, choices: list }).catch(() => {
-      lastSaved.current = "";
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [choices, csvKey, campaignId, saveChoices]);
+    onBusy(mappingBusy);
+  }, [mappingBusy, onBusy]);
+  const { choices, suggestions } = useMemo(() => {
+    const open = new Set(ready?.problems.map((p) => p.piece));
+    // An empty manual choice records that the user dismissed the automatic choice.
+    const choices: Record<string, Choice> = Object.create(null);
+    const suggestions = new Map<string, Suggestion>();
+    const taken = new Map<number, string>();
+    for (const { piece, ...choice } of saved ?? []) {
+      if (!open.has(piece)) continue;
+      choices[piece] = choice;
+      if (choice.csvLine !== undefined) taken.set(choice.csvLine, piece);
+    }
+    for (const proposal of review?.proposals ?? []) {
+      if (!open.has(proposal.piece)) continue;
+      suggestions.set(proposal.piece, proposal);
+      if (choices[proposal.piece]) continue;
+      if (proposal.hasEdits && proposal.csvLine !== undefined) {
+        if (taken.has(proposal.csvLine)) {
+          suggestions.set(proposal.piece, {
+            ...proposal,
+            csvLine: undefined,
+            hasEdits: false,
+            rejected: `La fila de la línea ${proposal.csvLine} ya está elegida para otra pieza. Elegí la fila a mano.`,
+          });
+          continue;
+        }
+        choices[proposal.piece] = { csvLine: proposal.csvLine };
+        taken.set(proposal.csvLine, proposal.piece);
+      } else if (proposal.order) {
+        choices[proposal.piece] = {
+          order: proposal.order,
+          ...(proposal.hasEdits ? { mode: "csv" } : {}),
+        };
+      }
+    }
+    for (const { piece, error } of review?.failed ?? [])
+      suggestions.set(piece, {
+        piece,
+        source: "code",
+        explanation: error,
+        hasEdits: false,
+        failed: true,
+      });
+    return { choices, suggestions };
+  }, [ready, review, saved]);
+  const scheduled = useMemo(() => new Set(reviewing?.scheduled), [reviewing]);
   const edits = useMemo(
     () =>
       ready
@@ -446,122 +451,37 @@ export function MappingPanel({
     }
   }
 
-  const choose = (piece: string, choice: Choice | undefined) => {
-    fromGemini.current.delete(piece);
-    setChoices((current) => {
-      const next = { ...current };
-      if (choice) next[piece] = choice;
-      else delete next[piece];
-      return next;
-    });
-    setAuthorized(false);
-  };
-
-  const reset = () => {
-    setSuggestions(new Map());
-    fromGemini.current.clear();
-    setChoices({});
+  const saveManual = (changes: (Choice & { piece: string })[]) => {
+    if (!csvFile || !changes.length) return;
+    void saveChoices({
+      campaignId,
+      ...csvFile,
+      choices: changes,
+      merge: true,
+    }).catch((cause) => setError(campaignError(cause)));
     setChecked(undefined);
     setAuthorized(false);
   };
+  const choose = (piece: string, choice: Choice | undefined) =>
+    saveManual([{ piece, ...choice }]);
+  const discardChoices = () =>
+    saveManual(Object.keys(choices).map((piece) => ({ piece })));
 
-  /** Adds the answers of one batch; Gemini's verified proposals start chosen. */
-  function mergeReview(batch: Suggestion[]) {
-    const next = { ...choicesRef.current };
-    const taken = new Map(
-      Object.entries(next).flatMap(([piece, c]) =>
-        c.csvLine !== undefined ? [[c.csvLine, piece] as const] : [],
-      ),
-    );
-    const added = batch.map((s) => {
-      const replaceable = !next[s.piece] || fromGemini.current.has(s.piece);
-      if (!replaceable) return s;
-      if (s.edits.length && s.csvLine !== undefined) {
-        const owner = taken.get(s.csvLine);
-        // Another batch already proposed this row for another piece.
-        if (owner && owner !== s.piece)
-          return {
-            ...s,
-            edits: [],
-            csvLine: undefined,
-            rejected: `La fila de la línea ${s.csvLine} ya está elegida para otra pieza. Elegí la fila a mano.`,
-          };
-        next[s.piece] = { csvLine: s.csvLine };
-        taken.set(s.csvLine, s.piece);
-        fromGemini.current.add(s.piece);
-      } else if (s.order) {
-        next[s.piece] = {
-          order: s.order,
-          ...(s.edits.length ? { mode: "csv" as const } : {}),
-        };
-        fromGemini.current.add(s.piece);
-      }
-      return s;
+  const askGemini = () =>
+    run("start", async () => {
+      if (!ready || !csvFile) return;
+      await startReview({
+        campaignId,
+        selection,
+        csvVersion: csvFile.csvVersion,
+        previous: review?.id,
+        restart: review?.status === "finished" && !review.failed.length,
+        pieces: ready.groups.flatMap((g) => g.pieces),
+      });
+      setChecked(undefined);
+      setAuthorized(false);
+      setFixed(undefined);
     });
-    choicesRef.current = next;
-    setChoices(next);
-    setSuggestions((current) => {
-      const merged = new Map(current);
-      for (const s of added) merged.set(s.piece, s);
-      return merged;
-    });
-    setChecked(undefined);
-    setAuthorized(false);
-  }
-
-  /** Reviews the pieces in batches, several at a time, and shows each batch as it arrives. */
-  async function askGemini() {
-    if (!ready || reviewing) return;
-    const pieces = ready.groups.flatMap((g) => g.pieces);
-    if (!pieces.length) return;
-    setError("");
-    setNotice("");
-    setFixed(undefined);
-    setSuggestions(new Map());
-    const batches: string[][] = [];
-    for (let i = 0; i < pieces.length; i += BATCH)
-      batches.push(pieces.slice(i, i + BATCH));
-    setReviewing({ queue: new Set(pieces), done: 0, total: pieces.length });
-    let stop = "";
-    const worker = async () => {
-      for (let batch = batches.shift(); batch; batch = batches.shift()) {
-        if (!alive.current || stop) return;
-        let result: Awaited<ReturnType<typeof reviewMapping>> | undefined;
-        try {
-          result = await reviewMapping({
-            ...where,
-            ...selection,
-            pieces: batch,
-          });
-        } catch (cause) {
-          stop = campaignError(cause);
-        }
-        if (!alive.current) return;
-        if (result?.error) stop = result.error;
-        if (result && !result.error) {
-          mergeReview(result.suggestions);
-          if (result.model) setAiModel(result.model);
-        }
-        const finished = batch;
-        setReviewing(
-          (current) =>
-            current && {
-              queue: new Set(
-                [...current.queue].filter((p) => !finished.includes(p)),
-              ),
-              done: current.done + finished.length,
-              total: current.total,
-            },
-        );
-      }
-    };
-    await Promise.all(
-      Array.from({ length: Math.min(PARALLEL, batches.length) }, worker),
-    );
-    if (!alive.current) return;
-    setReviewing(undefined);
-    if (stop) setError(stop);
-  }
 
   const verifyEdits = () =>
     run("check", async () => {
@@ -579,7 +499,7 @@ export function MappingPanel({
   const authorize = () =>
     run("apply", async () => {
       if (!ready) return;
-      const model = aiModel;
+      const model = review?.model;
       const result = await apply({
         ...where,
         ...selection,
@@ -592,7 +512,7 @@ export function MappingPanel({
         if (result.download) setFixed(result.download);
         return;
       }
-      reset();
+      discardChoices();
       setView(undefined);
       setNotice(
         `Se aplicaron ${result.applied} ${result.applied === 1 ? "cambio" : "cambios"} en «${ready.csv.name}». Drive guarda la versión anterior.` +
@@ -626,7 +546,6 @@ export function MappingPanel({
   // Reads Drive again. The choices stay while the CSV is the same version.
   const refresh = () =>
     run("refresh", async () => {
-      setSuggestions(new Map());
       setChecked(undefined);
       setAuthorized(false);
       onChanged();
@@ -1192,7 +1111,7 @@ export function MappingPanel({
           <p className="qc-detail-why">{summary[problem.status]}</p>
         </header>
 
-        {reviewing?.queue.has(problem.piece) && !suggestion && (
+        {scheduled.has(problem.piece) && !suggestion && (
           <div className="qc-neon">
             <LoaderCircle size={15} className="qc-spin" aria-hidden />
             <div>
@@ -1431,7 +1350,7 @@ export function MappingPanel({
               className="qc-button ghost small"
               disabled={locked}
               onClick={() => {
-                setChoices({});
+                discardChoices();
                 setChecked(undefined);
                 setAuthorized(false);
                 setView(undefined);
@@ -1619,25 +1538,50 @@ export function MappingPanel({
               Actualizando…
             </span>
           )}
-          {!complete && (
+          {review && (
+            <span className="qc-loading inline" role="status">
+              {reviewing && (
+                <LoaderCircle size={14} className="qc-spin" aria-hidden />
+              )}
+              {review.status === "stopped"
+                ? "Detenida · "
+                : reviewing
+                  ? "Revisando · "
+                  : ""}
+              {review.done} de {review.total} revisadas
+              {review.failed.length > 0 &&
+                ` · ${review.failed.length} con error`}
+            </span>
+          )}
+          {reviewing ? (
             <button
               type="button"
               className="qc-button secondary small"
-              disabled={locked}
-              onClick={() => void askGemini()}
-              title="Explica cada diferencia y propone cómo corregirla, sin cambiar nada"
+              disabled={busy}
+              onClick={() =>
+                void run("stop", () => stopReview({ runId: reviewing.id }))
+              }
             >
-              {reviewing ? (
-                <LoaderCircle size={14} className="qc-spin" aria-hidden />
-              ) : (
-                <Sparkles size={14} aria-hidden />
-              )}
-              {reviewing
-                ? `Revisando… ${reviewing.done} de ${reviewing.total}`
-                : suggestions.size
-                  ? "Volver a revisar con Gemini"
-                  : "Revisar con Gemini"}
+              <Square size={13} aria-hidden /> Detener revisión
             </button>
+          ) : (
+            !complete && (
+              <button
+                type="button"
+                className="qc-button secondary small"
+                disabled={busy || review === undefined || saved === undefined}
+                onClick={() => void askGemini()}
+              >
+                <Sparkles size={14} aria-hidden />
+                {review?.status === "stopped"
+                  ? "Continuar revisión"
+                  : review?.failed.length
+                    ? "Reintentar piezas con error"
+                    : review
+                      ? "Volver a revisar con Gemini"
+                      : "Revisar con Gemini"}
+              </button>
+            )
           )}
           <button
             type="button"
@@ -1659,6 +1603,8 @@ export function MappingPanel({
         <p className="qc-mapping-note">
           Gemini propone sin cambiar nada. Solo se modifica el CSV, nunca la
           matriz del cliente. Lo que elegís se guarda solo.
+          {reviewing &&
+            " Podés cerrar esta ventana mientras Gemini revisa las piezas."}
         </p>
       )}
       {notice && (
@@ -1745,7 +1691,7 @@ export function MappingPanel({
                                   {problem.width}×{problem.height}
                                 </span>
                               ) : null}
-                              {reviewing?.queue.has(piece) &&
+                              {scheduled.has(piece) &&
                                 !suggestions.has(piece) && (
                                   <LoaderCircle
                                     size={11}
@@ -1880,7 +1826,7 @@ export function MappingPanel({
                 className="qc-button ghost small"
                 disabled={locked}
                 onClick={() => {
-                  setChoices({});
+                  discardChoices();
                   setChecked(undefined);
                   setAuthorized(false);
                   if (current?.kind === "changes") setView(undefined);

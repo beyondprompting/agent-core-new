@@ -1,0 +1,269 @@
+import { ConvexError, v, type Infer } from "convex/values";
+import { vResultValidator, type WorkId } from "@convex-dev/workpool";
+import { internal } from "../_generated/api";
+import type { Doc, Id } from "../_generated/dataModel";
+import {
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from "../_generated/server";
+import { requireCampaign, qaVisualDisabled } from "./access";
+import { analysisPool } from "./analysisPool";
+import {
+  mappingSources,
+  REVIEW_BATCH,
+  type Proposal,
+} from "./model/mappingReview";
+
+const PARALLEL_BATCHES = 3;
+const scope = {
+  campaignId: v.id("qaVisualCampaigns"),
+  selection: mappingSources,
+  csvVersion: v.string(),
+};
+type Scope = {
+  campaignId: Id<"qaVisualCampaigns">;
+  selection: Infer<typeof mappingSources>;
+  csvVersion: string;
+};
+type RunId = Id<"qaVisualMappingReviews">;
+type Batch = Doc<"qaVisualMappingBatches">;
+export type BatchResult = {
+  proposals: Proposal[];
+  model?: string;
+  error?: string;
+};
+
+function sourceKey({ selection: s, csvVersion }: Scope) {
+  return JSON.stringify([
+    csvVersion,
+    s.csvFileId,
+    s.excelFileId,
+    s.deploymentFolderId,
+    s.editablesFolderId,
+    s.resourcesFolderId,
+  ]);
+}
+
+function findRun(ctx: QueryCtx, args: Scope) {
+  return ctx.db
+    .query("qaVisualMappingReviews")
+    .withIndex("by_source", (q) =>
+      q.eq("campaignId", args.campaignId).eq("sourceKey", sourceKey(args)),
+    )
+    .unique();
+}
+
+function batches(ctx: QueryCtx, runId: RunId, status?: Batch["status"]) {
+  return ctx.db
+    .query("qaVisualMappingBatches")
+    .withIndex("by_run_status", (q) =>
+      status ? q.eq("runId", runId).eq("status", status) : q.eq("runId", runId),
+    );
+}
+
+export const current = query({
+  args: scope,
+  handler: async (ctx, args) => {
+    await requireCampaign(ctx, args.campaignId, { draft: true });
+    const run = await findRun(ctx, args);
+    if (!run) return null;
+    const rows = await batches(ctx, run._id).collect();
+    const failed = rows.filter((b) => b.status === "failed");
+    return {
+      id: run._id,
+      status: run.status,
+      model: run.model,
+      total: rows.reduce((n, b) => n + b.pieces.length, 0),
+      done: rows.reduce(
+        (n, b) => n + (b.status === "done" ? b.pieces.length : 0),
+        0,
+      ),
+      scheduled: rows
+        .filter((b) => b.status === "scheduled")
+        .flatMap((b) => b.pieces),
+      failed: failed.flatMap((b) =>
+        b.pieces.map((piece) => ({ piece, error: b.error! })),
+      ),
+      proposals: rows
+        .filter((b) => b.proposals?.length)
+        .sort((a, b) => a.completedAt! - b.completedAt!)
+        .flatMap((b) => b.proposals!),
+    };
+  },
+});
+
+async function fill(ctx: MutationCtx, runId: RunId) {
+  const active = await batches(ctx, runId, "scheduled").take(PARALLEL_BATCHES);
+  if (active.length === PARALLEL_BATCHES) return;
+  const next = await batches(ctx, runId, "waiting").take(
+    PARALLEL_BATCHES - active.length,
+  );
+  for (const batch of next) {
+    const batchId = batch._id;
+    const attempt = (batch.attempt ?? 0) + 1;
+    const workId = await analysisPool.enqueueAction(
+      ctx,
+      internal.qaVisual.campaignRegistration.reviewBatch,
+      { batchId, attempt },
+      {
+        onComplete: internal.qaVisual.mappingReviews.completed,
+        context: { batchId },
+      },
+    );
+    await ctx.db.patch(batchId, { status: "scheduled", workId, attempt });
+  }
+  if (!active.length && !next.length)
+    await ctx.db.patch(runId, { status: "finished" });
+}
+
+async function cancelScheduled(ctx: MutationCtx, runId: RunId) {
+  for (const batch of await batches(ctx, runId, "scheduled").collect()) {
+    if (batch.workId) await analysisPool.cancel(ctx, batch.workId as WorkId);
+    await ctx.db.patch(batch._id, { status: "waiting", workId: undefined });
+  }
+}
+
+async function removeRun(ctx: MutationCtx, runId: RunId) {
+  await cancelScheduled(ctx, runId);
+  for (const b of await batches(ctx, runId).collect())
+    await ctx.db.delete(b._id);
+  await ctx.db.delete(runId);
+}
+
+export async function clearCampaignReviews(
+  ctx: MutationCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+) {
+  for (const run of await ctx.db
+    .query("qaVisualMappingReviews")
+    .withIndex("by_source", (q) => q.eq("campaignId", campaignId))
+    .collect())
+    await removeRun(ctx, run._id);
+}
+
+export const start = mutation({
+  args: {
+    ...scope,
+    pieces: v.array(v.string()),
+    previous: v.optional(v.id("qaVisualMappingReviews")),
+    restart: v.optional(v.boolean()),
+  },
+  handler: async (
+    ctx,
+    { pieces, previous, restart, ...args },
+  ): Promise<RunId> => {
+    await requireCampaign(ctx, args.campaignId, { draft: true });
+    if (
+      !args.selection.csvFileId ||
+      !args.csvVersion ||
+      !pieces.length ||
+      pieces.length > 1000 ||
+      pieces.some((p) => !p || p.length > 500)
+    )
+      throw new ConvexError(
+        "Actualizá las fuentes antes de revisar las piezas.",
+      );
+    const existing = await findRun(ctx, args);
+    if (existing) {
+      if (existing.status === "running" || previous !== existing._id)
+        return existing._id;
+      const failed = await batches(ctx, existing._id, "failed").collect();
+      if (existing.status === "stopped" || failed.length) {
+        for (const batch of failed)
+          await ctx.db.patch(batch._id, {
+            status: "waiting",
+            error: undefined,
+          });
+        await ctx.db.patch(existing._id, { status: "running" });
+        await fill(ctx, existing._id);
+        return existing._id;
+      }
+      if (!restart) return existing._id;
+      await removeRun(ctx, existing._id);
+    }
+    const runId = await ctx.db.insert("qaVisualMappingReviews", {
+      ...args,
+      sourceKey: sourceKey(args),
+      status: "running",
+    });
+    const unique = [...new Set(pieces)];
+    for (let i = 0; i < unique.length; i += REVIEW_BATCH)
+      await ctx.db.insert("qaVisualMappingBatches", {
+        runId,
+        pieces: unique.slice(i, i + REVIEW_BATCH),
+        status: "waiting",
+      });
+    await fill(ctx, runId);
+    return runId;
+  },
+});
+
+export const stop = mutation({
+  args: { runId: v.id("qaVisualMappingReviews") },
+  handler: async (ctx, { runId }) => {
+    const run = await ctx.db.get(runId);
+    if (!run) return;
+    await requireCampaign(ctx, run.campaignId, { draft: true });
+    if (run.status !== "running") return;
+    await ctx.db.patch(runId, { status: "stopped" });
+    await cancelScheduled(ctx, runId);
+  },
+});
+
+export const batchInput = internalQuery({
+  args: { batchId: v.id("qaVisualMappingBatches"), attempt: v.number() },
+  handler: async (ctx, { batchId, attempt }) => {
+    const batch = await ctx.db.get(batchId);
+    if (
+      !batch ||
+      batch.status !== "scheduled" ||
+      batch.attempt !== attempt ||
+      qaVisualDisabled()
+    )
+      return null;
+    const run = await ctx.db.get(batch.runId);
+    if (run?.status !== "running") return null;
+    const campaign = await ctx.db.get(run.campaignId);
+    if (!campaign || campaign.status === "archived") return null;
+    return {
+      pieces: batch.pieces,
+      campaignId: campaign._id,
+      folderId: campaign.driveFolderId,
+      selection: run.selection,
+      csvVersion: run.csvVersion,
+    };
+  },
+});
+
+export const completed = internalMutation({
+  args: {
+    workId: v.string(),
+    context: v.object({ batchId: v.id("qaVisualMappingBatches") }),
+    result: vResultValidator,
+  },
+  handler: async (ctx, { workId, context, result }) => {
+    const batch = await ctx.db.get(context.batchId);
+    if (!batch || batch.status !== "scheduled" || batch.workId !== workId)
+      return;
+    const run = await ctx.db.get(batch.runId);
+    if (run?.status !== "running") return;
+    const value: BatchResult =
+      result.kind === "success"
+        ? result.returnValue
+        : { proposals: [], error: "Se interrumpió la revisión del lote." };
+    await ctx.db.patch(batch._id, {
+      status: value.error ? "failed" : "done",
+      workId: undefined,
+      proposals: value.proposals,
+      completedAt: Date.now(),
+      error: value.error,
+    });
+    if (value.model && value.model !== run.model)
+      await ctx.db.patch(run._id, { model: value.model });
+    await fill(ctx, run._id);
+  },
+});

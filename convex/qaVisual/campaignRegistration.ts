@@ -2,7 +2,7 @@
 
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
-import { action, type ActionCtx } from "../_generated/server";
+import { action, internalAction, type ActionCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { driveReviewKey } from "./analysisInput.node";
 import {
@@ -23,6 +23,7 @@ import {
 } from "./csvRepair.node";
 import { csvEdit } from "./csvEdits";
 import { equivalence } from "./equivalences";
+import type { BatchResult } from "./mappingReviews";
 import type { LinkOverride } from "./model/contracts";
 import type { Equivalence } from "./model/mapping";
 
@@ -358,6 +359,42 @@ export const reviewMapping = action({
       console.error("QA Visual: no se pudo revisar el mapeo", error);
       return { error: connectionError, suggestions: [] };
     }
+  },
+});
+
+/** A durable Workpool job. Authorization is checked when the review is started. */
+export const reviewBatch = internalAction({
+  args: { batchId: v.id("qaVisualMappingBatches"), attempt: v.number() },
+  handler: async (ctx, args): Promise<BatchResult> => {
+    const input = await ctx.runQuery(
+      internal.qaVisual.mappingReviews.batchInput,
+      args,
+    );
+    if (!input)
+      return { proposals: [], error: "La revisión ya no está disponible." };
+    const links = await savedLinks(ctx, input.campaignId);
+    const result = await review(
+      { url: folderUrl(input.folderId), selection: input.selection, ...links },
+      input.pieces,
+      { id: input.selection.csvFileId!, version: input.csvVersion },
+    );
+    const error =
+      result.error || result.suggestions.find((s) => s.failed)?.explanation;
+    if (error) return { proposals: [], error };
+    return {
+      model: result.model,
+      proposals: result.suggestions.map(
+        ({ piece, source, explanation, csvLine, order, rejected, edits }) => ({
+          piece,
+          source,
+          explanation,
+          csvLine,
+          order,
+          rejected,
+          hasEdits: edits.length > 0,
+        }),
+      ),
+    };
   },
 });
 

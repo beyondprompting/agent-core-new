@@ -37,9 +37,6 @@ const valueOf = (values: ColumnValue[], column: string) =>
  * every free row with every piece made the request too long for large campaigns.
  */
 export const ROWS_PER_PIECE = 8;
-/** Pieces reviewed per request; the panel sends them in batches and shows each as it arrives. */
-export const REVIEW_BATCH = 15;
-
 /**
  * Mapping review and CSV fixes (§5.5). Code detects the differences between the pieces, the
  * CSV and the matrix; Gemini explains them and proposes how to fix them, without changing
@@ -146,15 +143,26 @@ function codeExplanation(problem: MappingProblem) {
 
 /**
  * «Revisar con Gemini»: an explanation and a verified proposal for every difference, or
- * only for `pieces` (the panel reviews in batches of REVIEW_BATCH). Nothing is written.
+ * only for the requested batch of pieces. Nothing is written.
  */
 export async function reviewMapping(
   context: Context,
   pieces?: string[],
+  expectedCsv?: { id: string; version: string },
 ): Promise<MappingReview> {
   const loaded = await load(context);
   if ("error" in loaded) return { error: loaded.error, suggestions: [] };
   const { sources } = loaded;
+  if (
+    expectedCsv &&
+    (sources.csv.id !== expectedCsv.id ||
+      sources.csv.version !== expectedCsv.version)
+  )
+    return {
+      error:
+        "El CSV cambió en Drive. Actualizá las fuentes para revisar la versión actual.",
+      suggestions: [],
+    };
   const { text, images, matrix } = sources;
   const verify = (edits: EditRef[]) =>
     verifyCsvEdits({

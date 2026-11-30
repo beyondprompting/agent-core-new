@@ -12,6 +12,7 @@ import { queueSync, syncIsRunning } from "./campaignSnapshots";
 import { requireCampaign, requireQaAdmin } from "./access";
 import { isCurrentReview } from "./model/verdict";
 import { pieceClientStatus } from "./clientReview";
+import { clearCampaignReviews } from "./mappingReviews";
 import { mappingLocked } from "./model/mappingStatus";
 
 const sourceSelection = v.object({
@@ -295,6 +296,7 @@ export const activate = internalMutation({
             ? ("existing" as const)
             : ("missing" as const),
       };
+    await clearCampaignReviews(ctx, campaignId);
     await ctx.db.patch(campaignId, { status: "active", name, sourceSelection });
     for (const row of await ctx.db
       .query("qaVisualMappingChoices")
@@ -339,6 +341,7 @@ export const discardDraft = mutation({
       throw new ConvexError(
         "Solo se puede descartar una campaña sin terminar.",
       );
+    await clearCampaignReviews(ctx, campaignId);
     for (const table of [
       "qaVisualLinkOverrides",
       "qaVisualEquivalences",

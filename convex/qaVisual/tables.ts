@@ -29,6 +29,8 @@ import {
   disposition,
 } from "./model/importContracts";
 
+import { mappingSources, mappingProposal } from "./model/mappingReview";
+
 const audience = v.union(v.literal("internal"), v.literal("client"));
 const audioClip = v.object({
   storageId: v.id("_storage"),
@@ -456,6 +458,33 @@ export const qaVisualTables = {
   })
     .index("by_campaign", ["campaignId"])
     .index("by_client", ["clientId"]),
+  qaVisualMappingReviews: defineTable({
+    campaignId: v.id("qaVisualCampaigns"),
+    sourceKey: v.string(),
+    selection: mappingSources,
+    csvVersion: v.string(),
+    status: v.union(
+      v.literal("running"),
+      v.literal("stopped"),
+      v.literal("finished"),
+    ),
+    model: v.optional(v.string()),
+  }).index("by_source", ["campaignId", "sourceKey"]),
+  qaVisualMappingBatches: defineTable({
+    runId: v.id("qaVisualMappingReviews"),
+    pieces: v.array(v.string()),
+    status: v.union(
+      v.literal("waiting"),
+      v.literal("scheduled"),
+      v.literal("done"),
+      v.literal("failed"),
+    ),
+    workId: v.optional(v.string()),
+    attempt: v.optional(v.number()),
+    completedAt: v.optional(v.number()),
+    proposals: v.optional(v.array(mappingProposal)),
+    error: v.optional(v.string()),
+  }).index("by_run_status", ["runId", "status"]),
   // §5.5: rows and orders chosen in the mapping panel and not applied yet, so closing the
   // dialog loses nothing. They only apply to the CSV version they were chosen on.
   qaVisualMappingChoices: defineTable({
@@ -472,7 +501,9 @@ export const qaVisualTables = {
       }),
     ),
     updatedBy: v.id("users"),
-  }).index("by_campaign", ["campaignId"]),
+  })
+    .index("by_campaign", ["campaignId"])
+    .index("by_csv", ["campaignId", "csvFileId", "csvVersion"]),
   qaVisualSourceDocuments: defineTable({
     campaign: v.string(),
     name: v.string(),

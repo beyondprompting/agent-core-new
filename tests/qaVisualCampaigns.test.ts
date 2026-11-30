@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdir } from "node:fs/promises";
 import { generateKeyPairSync } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { convexTest } from "convex-test";
@@ -272,6 +273,8 @@ const modules = {
     import("../convex/qaVisual/overrides"),
   "../convex/qaVisual/equivalences.ts": () =>
     import("../convex/qaVisual/equivalences"),
+  "../convex/qaVisual/mappingReviews.ts": () =>
+    import("../convex/qaVisual/mappingReviews"),
   "../convex/qaVisual/mappingChoices.ts": () =>
     import("../convex/qaVisual/mappingChoices"),
 };
@@ -804,5 +807,118 @@ test("root and subfolder shortcuts resolve to readable folders and unsupported m
   assert.equal(
     trashed.checks.find((c) => c.key === "RECURSOS")!.status,
     "missing",
+  );
+});
+
+test("mapping batches survive closing the panel, reject late callbacks, and retry only unfinished pieces", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const s = await setup();
+  const component = new URL(
+    "../node_modules/@convex-dev/workpool/dist/component/",
+    import.meta.url,
+  );
+  s.t.registerComponent(
+    "qaVisualAnalysisPool",
+    (await import(new URL("schema.js", component).href)).default,
+    Object.fromEntries(
+      (await readdir(component, { recursive: true }))
+        .filter((name) => name.endsWith(".js"))
+        .map((name) => [
+          `./component/${name}`,
+          () => import(new URL(name, component).href),
+        ]),
+    ),
+  );
+
+  const pieces = Array.from({ length: 18 }, (_, i) => `pieza-${i}.png`);
+  const scope = {
+    campaignId: s.campaignId,
+    selection: { csvFileId: "csv" },
+    csvVersion: "1",
+  };
+  const reviews = api.qaVisual.mappingReviews;
+  const start = { ...scope, pieces };
+  const runId = await s.user.mutation(reviews.start, start);
+  assert.equal(await s.user.mutation(reviews.start, start), runId);
+  await assert.rejects(s.t.query(reviews.current, scope));
+  assert.equal(
+    await s.user.query(reviews.current, { ...scope, csvVersion: "2" }),
+    null,
+  );
+  const scheduled = () =>
+    s.t.run((ctx) =>
+      ctx.db
+        .query("qaVisualMappingBatches")
+        .withIndex("by_run_status", (q) =>
+          q.eq("runId", runId).eq("status", "scheduled"),
+        )
+        .collect(),
+    );
+  const finish = (
+    batch: Awaited<ReturnType<typeof scheduled>>[number],
+    error?: string,
+  ) =>
+    s.t.mutation(internal.qaVisual.mappingReviews.completed, {
+      workId: batch.workId!,
+      context: { batchId: batch._id },
+      result: {
+        kind: "success",
+        returnValue: error
+          ? { error, proposals: [] }
+          : {
+              proposals: batch.pieces.map((piece) => ({
+                piece,
+                explanation: "Revisada",
+                source: "ai",
+                hasEdits: false,
+              })),
+            },
+      },
+    });
+  const [first, late] = await scheduled();
+  assert.equal((await scheduled()).length, 3);
+  await finish(first);
+  // A fresh query after the first batch sees the result without the original client.
+  const opened = await s.user.query(reviews.current, scope);
+  assert.equal(opened!.done, 5);
+  assert.equal(opened!.proposals.length, 5);
+  assert.equal(opened!.scheduled.length, 13);
+  await s.user.mutation(reviews.stop, { runId });
+  await finish(late);
+  assert.equal((await scheduled()).length, 0);
+  assert.equal((await s.user.query(reviews.current, scope))!.status, "stopped");
+
+  await s.user.mutation(reviews.start, { ...start, previous: runId });
+  const resumed = await scheduled();
+  assert.equal(resumed.length, 3);
+  await finish(late); // An old in-flight request returns AFTER resume.
+  assert.equal((await scheduled()).length, 3);
+  assert.equal(
+    await s.t.query(internal.qaVisual.mappingReviews.batchInput, {
+      batchId: late._id,
+      attempt: late.attempt!,
+    }),
+    null,
+  );
+  await finish(resumed[0], "timeout");
+  for (const batch of resumed.slice(1)) await finish(batch);
+  const partial = await s.user.query(reviews.current, scope);
+  assert.equal(partial!.status, "finished");
+  assert.equal(partial!.done, 13);
+  assert.equal(partial!.failed.length, 5);
+  await s.user.mutation(reviews.start, { ...start, previous: runId });
+  const retry = await scheduled();
+  assert.deepEqual(
+    retry.map((b) => b._id),
+    [resumed[0]._id],
+  );
+  await finish(retry[0]);
+  const final = await s.user.query(reviews.current, scope);
+  assert.equal(final!.status, "finished");
+  assert.equal(final!.done, pieces.length);
+  assert.equal(final!.failed.length, 0);
+  assert.equal(
+    new Set(final!.proposals.map((p) => p.piece)).size,
+    pieces.length,
   );
 });

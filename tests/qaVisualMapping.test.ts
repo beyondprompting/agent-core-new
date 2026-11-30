@@ -959,3 +959,110 @@ test("Gemini reviews one batch of pieces with their most similar rows and marks 
   assert.match(failed.suggestions[0].explanation, /no pudo revisar/);
   assert.equal(d.calls.writes.length, 0);
 });
+
+test("a scheduled mapping review reaches Gemini and saves its proposal without an open modal", async (t) => {
+  const { readdir } = await import("node:fs/promises");
+  const { convexTest } = await import("convex-test");
+  const { default: schema } = await import("../convex/schema");
+  const { api, internal } = await import("../convex/_generated/api");
+  const d = await drive(t, [
+    {
+      rows: [
+        { piece: images[1].name, csvLine: 3, explanation: "Coincide la fila." },
+      ],
+      orders: [],
+    },
+  ]);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const db = convexTest(schema, {
+    "../convex/_generated/server.ts": () =>
+      import("../convex/_generated/server"),
+    "../convex/qaVisual/mappingReviews.ts": () =>
+      import("../convex/qaVisual/mappingReviews"),
+    "../convex/qaVisual/campaignRegistration.ts": () =>
+      import("../convex/qaVisual/campaignRegistration"),
+    "../convex/qaVisual/equivalences.ts": () =>
+      import("../convex/qaVisual/equivalences"),
+    "../convex/qaVisual/overrides.ts": () =>
+      import("../convex/qaVisual/overrides"),
+  });
+  const component = new URL(
+    "../node_modules/@convex-dev/workpool/dist/component/",
+    import.meta.url,
+  );
+  db.registerComponent(
+    "qaVisualAnalysisPool",
+    (await import(new URL("schema.js", component).href)).default,
+    Object.fromEntries(
+      (await readdir(component, { recursive: true }))
+        .filter((name) => name.endsWith(".js"))
+        .map((name) => [
+          `./component/${name}`,
+          () => import(new URL(name, component).href),
+        ]),
+    ),
+  );
+  // Drive the registered action and completion separately: convex-test shares a
+  // component stack between simultaneous timer callbacks, unlike a deployment.
+  async function finishBatch() {
+    const batch = await db.run(
+      async (ctx) =>
+        (await ctx.db.query("qaVisualMappingBatches").collect()).find(
+          (b) => b.status === "scheduled",
+        )!,
+    );
+    const result = await db.action(
+      internal.qaVisual.campaignRegistration.reviewBatch,
+      { batchId: batch._id, attempt: batch.attempt! },
+    );
+    await db.mutation(internal.qaVisual.mappingReviews.completed, {
+      workId: batch.workId!,
+      context: { batchId: batch._id },
+      result: { kind: "success", returnValue: result },
+    });
+  }
+  const { userId, campaignId } = await db.run(async (ctx) => {
+    const userId = await ctx.db.insert("users", { name: "QA" });
+    await ctx.db.insert("userAccessProfiles", {
+      userId,
+      platformRole: "super_admin",
+      updatedBy: userId,
+      updatedAt: 1,
+    });
+    const campaignId = await ctx.db.insert("qaVisualCampaigns", {
+      name: "QA",
+      status: "draft",
+      driveFolderId: "root",
+      reviewKey: "qa",
+      createdBy: userId,
+    });
+    return { userId, campaignId };
+  });
+  const user = db.withIdentity({ subject: userId });
+  const scope = {
+    campaignId,
+    selection: { csvFileId: "csv" },
+    csvVersion: "1",
+  };
+  await user.mutation(api.qaVisual.mappingReviews.start, {
+    ...scope,
+    pieces: [images[1].name],
+  });
+  // Only the server runs until the user opens the modal again.
+  await finishBatch();
+  const current = await user.query(api.qaVisual.mappingReviews.current, scope);
+  assert.equal(current?.status, "finished");
+  assert.equal(current.done, 1, JSON.stringify(current.failed));
+  assert.equal(current.proposals[0].csvLine, 3);
+  assert.equal(d.calls.model.length, 1);
+  assert.equal(d.calls.writes.length, 0);
+  const newer = { ...scope, csvVersion: "2" };
+  await user.mutation(api.qaVisual.mappingReviews.start, {
+    ...newer,
+    pieces: [images[1].name],
+  });
+  await finishBatch();
+  const stale = await user.query(api.qaVisual.mappingReviews.current, newer);
+  assert.match(stale!.failed[0].error, /CSV cambió/);
+  assert.equal(d.calls.model.length, 1);
+});
