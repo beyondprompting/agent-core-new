@@ -75,6 +75,31 @@ async function readCampaignRoot(id: string) {
   return { root, children: await listDriveFolder(root.id) };
 }
 
+/** The matrix as it is read for the mapping (without its bytes). */
+export type ParsedMatrix = Omit<
+  Awaited<ReturnType<typeof parseClientMatrix>>,
+  "bytes"
+>;
+/**
+ * Where the mapping reads the CSV and the matrix from. `driveSources` downloads them every
+ * time; a campaign uses `campaignSources` (sourceCache.node.ts), which keeps each Drive
+ * version in Convex and only downloads a version it has not seen.
+ */
+export type SourceCache = {
+  csvBytes(file: DriveFile): Promise<Buffer>;
+  matrix(file: DriveFile): Promise<ParsedMatrix>;
+  /** The CSV QA Visual just wrote: its new version does not have to be downloaded. */
+  rememberCsv(file: DriveFile, bytes: Buffer): Promise<void>;
+};
+export const driveSources: SourceCache = {
+  csvBytes: (file) => downloadDriveFile(file, csvLimit),
+  matrix: async (file) => {
+    const { bytes: _, ...matrix } = await loadDriveMatrix(file);
+    return matrix;
+  },
+  rememberCsv: async () => {},
+};
+
 export class DriveFolderError extends Error {
   constructor(
     message: string,
@@ -410,6 +435,7 @@ export async function inspectDriveFolder(
   selection: SourceSelection = {},
   excluded: Set<string> = new Set(),
   overrides: LinkOverride[] = [],
+  sources: SourceCache = driveSources,
 ): Promise<FolderInspection> {
   const state = await readFolderState(url, selection);
   if ("error" in state) return { ok: false, error: state.error! };
@@ -556,7 +582,7 @@ export async function inspectDriveFolder(
       ...(csv ? { csvFileId: csv.id } : {}),
     },
     canCreateCsv,
-    mapping: await folderMapping(state, excluded, overrides),
+    mapping: await folderMapping(state, excluded, overrides, sources),
     ...(editables
       ? {
           csvFolder: {
@@ -757,6 +783,7 @@ function csvWriteError(error: DriveRequestError, folder: string) {
 export async function createProductionCsv(
   url: string,
   selection: SourceSelection = {},
+  sources: SourceCache = driveSources,
 ): Promise<CsvCreation> {
   const state = await readFolderState(url, selection);
   if ("error" in state) return { error: state.error };
@@ -772,7 +799,7 @@ export async function createProductionCsv(
       error:
         "Primero elegí la matriz Excel: el CSV se arma a partir de sus pedidos.",
     };
-  const matrix = await loadDriveMatrix(state.matrix);
+  const matrix = await sources.matrix(state.matrix);
   const built = buildProductionCsv(
     matrix,
     state.deployment
@@ -877,11 +904,14 @@ type FolderState = Exclude<
   { error: string }
 >;
 
-export async function readMappingSources(state: FolderState) {
+export async function readMappingSources(
+  state: FolderState,
+  sources: SourceCache = driveSources,
+) {
   if (!state.csv || !state.matrix) return null;
   const [csvBytes, matrix] = await Promise.all([
-    downloadDriveFile(state.csv, csvLimit),
-    loadDriveMatrix(state.matrix),
+    sources.csvBytes(state.csv),
+    sources.matrix(state.matrix),
   ]);
   return {
     csv: state.csv,
@@ -903,11 +933,12 @@ export async function folderMapping(
   state: FolderState,
   excluded: Set<string>,
   overrides: LinkOverride[] = [],
+  cache: SourceCache = driveSources,
 ): Promise<FolderMapping | undefined> {
   if (!state.csv || !state.matrix || !state.listings.has("DESPLIEGUE"))
     return undefined;
   try {
-    const sources = await readMappingSources(state);
+    const sources = await readMappingSources(state, cache);
     if (!sources?.images.length) return undefined;
     return {
       status: "ready",

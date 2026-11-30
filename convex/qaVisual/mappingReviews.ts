@@ -19,6 +19,7 @@ import {
 } from "./model/mappingReview";
 
 const PARALLEL_BATCHES = 3;
+const MAX_PIECES = 1000;
 const scope = {
   campaignId: v.id("qaVisualCampaigns"),
   selection: mappingSources,
@@ -88,13 +89,54 @@ export const current = query({
       failed: failed.flatMap((b) =>
         b.pieces.map((piece) => ({ piece, error: b.error! })),
       ),
-      proposals: rows
-        .filter((b) => b.proposals?.length)
-        .sort((a, b) => a.completedAt! - b.completedAt!)
-        .flatMap((b) => b.proposals!),
     };
   },
 });
+
+/**
+ * The last answer of Gemini for each piece of the campaign, whatever run or CSV version it
+ * came from. The panel shows an answer only while its `inputKey` matches the piece's data.
+ */
+export const proposals = query({
+  args: { campaignId: v.id("qaVisualCampaigns") },
+  handler: async (ctx, { campaignId }) => {
+    await requireCampaign(ctx, campaignId, { draft: true });
+    const rows = await ctx.db
+      .query("qaVisualMappingProposals")
+      .withIndex("by_campaign_piece", (q) => q.eq("campaignId", campaignId))
+      .take(MAX_PIECES);
+    return rows.map((row) => ({
+      ...row.proposal,
+      inputKey: row.inputKey,
+      model: row.model,
+    }));
+  },
+});
+
+async function remember(
+  ctx: MutationCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+  proposals: Proposal[],
+  model: string | undefined,
+) {
+  for (const proposal of proposals) {
+    if (proposal.source !== "ai" || !proposal.inputKey) continue;
+    const row = await ctx.db
+      .query("qaVisualMappingProposals")
+      .withIndex("by_campaign_piece", (q) =>
+        q.eq("campaignId", campaignId).eq("piece", proposal.piece),
+      )
+      .unique();
+    const value = { inputKey: proposal.inputKey, proposal, model };
+    if (row) await ctx.db.patch(row._id, value);
+    else
+      await ctx.db.insert("qaVisualMappingProposals", {
+        campaignId,
+        piece: proposal.piece,
+        ...value,
+      });
+  }
+}
 
 async function fill(ctx: MutationCtx, runId: RunId) {
   const active = await batches(ctx, runId, "scheduled").take(PARALLEL_BATCHES);
@@ -134,57 +176,50 @@ async function removeRun(ctx: MutationCtx, runId: RunId) {
   await ctx.db.delete(runId);
 }
 
+/**
+ * Stops and deletes the review runs of a campaign. With `answers`, also the saved answers of
+ * Gemini (a discarded draft); an activated campaign keeps them for «Resolver mapeo».
+ */
 export async function clearCampaignReviews(
   ctx: MutationCtx,
   campaignId: Id<"qaVisualCampaigns">,
+  { answers = false } = {},
 ) {
   for (const run of await ctx.db
     .query("qaVisualMappingReviews")
     .withIndex("by_source", (q) => q.eq("campaignId", campaignId))
     .collect())
     await removeRun(ctx, run._id);
+  if (answers)
+    for (const row of await ctx.db
+      .query("qaVisualMappingProposals")
+      .withIndex("by_campaign_piece", (q) => q.eq("campaignId", campaignId))
+      .collect())
+      await ctx.db.delete(row._id);
 }
 
+/**
+ * Reviews `pieces` with Gemini, in batches. The panel sends the pieces without a valid saved
+ * answer, or every piece to review them again. A run in progress for the same sources is
+ * reused; a finished or stopped one is replaced (its answers stay saved per piece).
+ */
 export const start = mutation({
-  args: {
-    ...scope,
-    pieces: v.array(v.string()),
-    previous: v.optional(v.id("qaVisualMappingReviews")),
-    restart: v.optional(v.boolean()),
-  },
-  handler: async (
-    ctx,
-    { pieces, previous, restart, ...args },
-  ): Promise<RunId> => {
+  args: { ...scope, pieces: v.array(v.string()) },
+  handler: async (ctx, { pieces, ...args }): Promise<RunId> => {
     await requireCampaign(ctx, args.campaignId, { draft: true });
     if (
       !args.selection.csvFileId ||
       !args.csvVersion ||
       !pieces.length ||
-      pieces.length > 1000 ||
+      pieces.length > MAX_PIECES ||
       pieces.some((p) => !p || p.length > 500)
     )
       throw new ConvexError(
         "Actualizá las fuentes antes de revisar las piezas.",
       );
     const existing = await findRun(ctx, args);
-    if (existing) {
-      if (existing.status === "running" || previous !== existing._id)
-        return existing._id;
-      const failed = await batches(ctx, existing._id, "failed").collect();
-      if (existing.status === "stopped" || failed.length) {
-        for (const batch of failed)
-          await ctx.db.patch(batch._id, {
-            status: "waiting",
-            error: undefined,
-          });
-        await ctx.db.patch(existing._id, { status: "running" });
-        await fill(ctx, existing._id);
-        return existing._id;
-      }
-      if (!restart) return existing._id;
-      await removeRun(ctx, existing._id);
-    }
+    if (existing?.status === "running") return existing._id;
+    if (existing) await removeRun(ctx, existing._id);
     const runId = await ctx.db.insert("qaVisualMappingReviews", {
       ...args,
       sourceKey: sourceKey(args),
@@ -264,6 +299,7 @@ export const completed = internalMutation({
     });
     if (value.model && value.model !== run.model)
       await ctx.db.patch(run._id, { model: value.model });
+    await remember(ctx, run.campaignId, value.proposals, value.model);
     await fill(ctx, run._id);
   },
 });

@@ -133,6 +133,7 @@ import type * as qaVisual_importJob from "../qaVisual/importJob.js";
 import type * as qaVisual_importPool from "../qaVisual/importPool.js";
 import type * as qaVisual_importRead from "../qaVisual/importRead.js";
 import type * as qaVisual_imports from "../qaVisual/imports.js";
+import type * as qaVisual_folderChecks from "../qaVisual/folderChecks.js";
 import type * as qaVisual_mappingChoices from "../qaVisual/mappingChoices.js";
 import type * as qaVisual_mappingReviews from "../qaVisual/mappingReviews.js";
 import type * as qaVisual_mediaHttp from "../qaVisual/mediaHttp.js";
@@ -333,6 +334,7 @@ declare const fullApi: ApiFromModules<{
   "qaVisual/importPool": typeof qaVisual_importPool;
   "qaVisual/importRead": typeof qaVisual_importRead;
   "qaVisual/imports": typeof qaVisual_imports;
+  "qaVisual/folderChecks": typeof qaVisual_folderChecks;
   "qaVisual/mappingChoices": typeof qaVisual_mappingChoices;
   "qaVisual/mappingReviews": typeof qaVisual_mappingReviews;
   "qaVisual/mediaHttp": typeof qaVisual_mediaHttp;

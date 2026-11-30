@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useAction, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
+  AlertCircle,
   ArrowRight,
   Check,
   Copy,
@@ -37,6 +38,14 @@ const stepNames: Record<Step, string> = {
   sources: "Fuentes",
   pieces: "Piezas",
 };
+
+/** The saved check is gzipped JSON (`folderChecks`). */
+async function inflate(data: ArrayBuffer) {
+  const stream = new Blob([data])
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).text();
+}
 
 const selectionKey = (url: string, selection: SourceSelection) =>
   JSON.stringify([
@@ -109,7 +118,31 @@ export function CampaignForm({
   const [updating, setUpdating] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
+  // Drive is being checked in the background while the saved check is shown.
+  const [checking, setChecking] = useState(false);
+  // Each check or action result invalidates the checks still in flight.
+  const requests = useRef(0);
+  const shown = useRef(false);
+  const saved = campaign ?? draft;
+  const storedCheck = useQuery(
+    api.qaVisual.folderChecks.latest,
+    saved ? { campaignId: saved._id } : "skip",
+  );
   const ready = inspection?.ok && verified === selectionKey(url, selection);
+
+  // The last check saved in Convex, until Drive answers (§5.5).
+  useEffect(() => {
+    if (!storedCheck || shown.current) return;
+    const request = requests.current;
+    inflate(storedCheck.data)
+      .then((text) => {
+        if (shown.current || requests.current !== request) return;
+        show(JSON.parse(text) as FolderInspection);
+      })
+      .catch(() => undefined);
+    // `show` only sets state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedCheck]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -124,36 +157,51 @@ export function CampaignForm({
   }, [campaign, draft]);
 
   useEffect(() => {
-    const saved = campaign ?? draft;
     if (saved && !started.current) {
       started.current = true;
-      void verify(saved.sourceSelection);
+      // The saved check (if any) is shown meanwhile; Drive is read in the background.
+      void verify(saved.sourceSelection, { background: true });
     }
     // Initial inspection is read-only; later checks are explicit user actions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [campaign, draft]);
 
-  async function verify(chosen: SourceSelection = selection) {
-    if (submitting.current || !url.trim()) return;
-    submitting.current = true;
-    setPending("inspect");
+  function show(next: FolderInspection) {
+    shown.current = true;
+    setInspection(next);
+    if ("folder" in next) {
+      setSelection(next.selection);
+      setVerified(next.ok ? selectionKey(url, next.selection) : "");
+    }
+  }
+
+  async function verify(
+    chosen: SourceSelection = selection,
+    { background = false } = {},
+  ) {
+    if ((!background && submitting.current) || !url.trim()) return;
+    const request = ++requests.current;
+    if (background) setChecking(true);
+    else {
+      submitting.current = true;
+      setPending("inspect");
+      setVerified("");
+    }
     setStep((current) => (current === "link" ? "sources" : current));
     setError("");
-    setVerified("");
     try {
       const result = campaignId
         ? await inspectCampaign({ campaignId, ...chosen })
         : await inspect({ folderUrl: url.trim(), ...chosen });
-      setInspection(result);
-      if ("folder" in result) {
-        setSelection(result.selection);
-        if (result.ok) setVerified(selectionKey(url, result.selection));
-      }
+      if (request === requests.current) show(result);
     } catch (cause) {
-      setError(campaignError(cause));
+      if (request === requests.current) setError(campaignError(cause));
     } finally {
-      submitting.current = false;
-      setPending(null);
+      if (background) setChecking(false);
+      else {
+        submitting.current = false;
+        setPending(null);
+      }
     }
   }
 
@@ -185,17 +233,7 @@ export function CampaignForm({
           content: result.download.content,
         });
       if (result.error) setError(result.error);
-      if (result.inspection) {
-        setInspection(result.inspection);
-        if ("folder" in result.inspection) {
-          setSelection(result.inspection.selection);
-          setVerified(
-            result.inspection.ok
-              ? selectionKey(url, result.inspection.selection)
-              : "",
-          );
-        }
-      }
+      if (result.inspection) adoptInspection(result.inspection);
     } catch (cause) {
       setError(campaignError(cause));
     } finally {
@@ -204,12 +242,10 @@ export function CampaignForm({
     }
   }
 
+  /** A check returned by an action: newer than any check still in flight. */
   function adoptInspection(next: FolderInspection) {
-    setInspection(next);
-    if ("folder" in next) {
-      setSelection(next.selection);
-      setVerified(next.ok ? selectionKey(url, next.selection) : "");
-    }
+    requests.current++;
+    show(next);
   }
 
   /**
@@ -270,7 +306,7 @@ export function CampaignForm({
         if (result.error) {
           setError(result.error);
           if (result.inspection) {
-            setInspection(result.inspection);
+            adoptInspection(result.inspection);
             setVerified("");
           }
         } else onCreated(campaign.name);
@@ -279,7 +315,7 @@ export function CampaignForm({
         if ("error" in result) {
           setError(result.error);
           if (result.inspection) {
-            setInspection(result.inspection);
+            adoptInspection(result.inspection);
             setVerified("");
           }
         } else onCreated(result.name);
@@ -317,6 +353,25 @@ export function CampaignForm({
     }
     setStep(next);
   }
+
+  // Pieces without a CSV row or a matrix order: they are not analyzed (§5.5).
+  const mapping =
+    step === "pieces" && inspection && "folder" in inspection
+      ? inspection.mapping
+      : undefined;
+  const unlinked =
+    mapping?.status === "ready" && mapping.unmapped > 0
+      ? {
+          total: mapping.unmapped,
+          rows: mapping.problems.filter(
+            (p) => p.status === "csv_missing" || p.status === "csv_duplicate",
+          ).length,
+          orders: mapping.problems.filter(
+            (p) =>
+              p.status === "matrix_missing" || p.status === "matrix_ambiguous",
+          ).length,
+        }
+      : undefined;
 
   const serviceAccount = (
     <>
@@ -522,19 +577,23 @@ export function CampaignForm({
             </div>
           )}
 
-          {step !== "link" && pending === "inspect" && !inspection && (
-            <p className="qc-loading" role="status">
-              <LoaderCircle size={16} className="qc-spin" aria-hidden />
-              Verificando carpeta…
-            </p>
-          )}
+          {step !== "link" &&
+            (pending === "inspect" || checking) &&
+            !inspection && (
+              <p className="qc-loading" role="status">
+                <LoaderCircle size={16} className="qc-spin" aria-hidden />
+                Verificando carpeta…
+              </p>
+            )}
 
           {step === "sources" && (
             <>
-              {pending === "inspect" && inspection && (
+              {(pending === "inspect" || checking) && inspection && (
                 <p className="qc-loading" role="status">
                   <LoaderCircle size={16} className="qc-spin" aria-hidden />
-                  Verificando carpeta…
+                  {checking && pending !== "inspect"
+                    ? "Comprobando cambios en Drive…"
+                    : "Verificando carpeta…"}
                 </p>
               )}
               {inspection &&
@@ -597,7 +656,7 @@ export function CampaignForm({
                 draft={!campaign}
                 selection={selection}
                 disabled={Boolean(pending)}
-                loading={pending === "inspect"}
+                loading={pending === "inspect" || checking}
                 onBusy={setMappingBusy}
                 onChanged={(next) => {
                   if (campaign) setUpdating(true);
@@ -655,6 +714,26 @@ export function CampaignForm({
             </p>
           )}
         </div>
+        {unlinked && (
+          <div className="qc-unlinked" role="status">
+            <AlertCircle size={15} aria-hidden />
+            <p>
+              <b>
+                {unlinked.total}{" "}
+                {unlinked.total === 1
+                  ? "pieza queda fuera del análisis"
+                  : "piezas quedan fuera del análisis"}
+              </b>
+              {unlinked.rows > 0 && ` · ${unlinked.rows} sin fila en el CSV`}
+              {unlinked.orders > 0 &&
+                ` · ${unlinked.orders} sin pedido en la matriz`}
+              .{" "}
+              {campaign && !campaign.mapping.locked
+                ? "No se analizan hasta que las vincules o las excluyas."
+                : "Podés crear la campaña igual, pero no se analizan y el editor no se abre hasta que todas estén vinculadas o excluidas."}
+            </p>
+          </div>
+        )}
         <div className="qc-dialog-footer">
           <div className="qc-footer-start">
             {steps.indexOf(step) > 0 && (
@@ -700,6 +779,7 @@ export function CampaignForm({
               disabled={
                 Boolean(pending) ||
                 mappingBusy ||
+                (checking && step === "pieces") ||
                 !url.trim() ||
                 (step !== "link" && !ready && !(campaign && updating))
               }

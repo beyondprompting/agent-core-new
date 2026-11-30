@@ -43,7 +43,9 @@ export const EDITABLE_COLUMNS = [
 export type EditableColumn = (typeof EDITABLE_COLUMNS)[number];
 /**
  * A change of one cell of the CSV. `csvLine` identifies the record (its first line). A change
- * of an identity column copies the value of the matrix order `order` (a PRODUCCION row).
+ * of an identity column copies the value of the matrix order `order` (a PRODUCCION row). An
+ * empty `to` in ID_PIEZA leaves a repeated ID only in the row the team chose for its piece:
+ * the other rows keep their data, without ID, for other pieces.
  */
 export type CsvEdit = {
   csvLine: number;
@@ -394,6 +396,7 @@ export function applyCsvEdits(
     matrixOrders(matrix).orders.map((order) => [order.row, order]),
   );
   const targets = new Set<string>();
+  const cleared = new Map<string, number>();
   const changes: { start: number; end: number; value: string }[] = [];
   const expected = new Map<string, string>();
   for (const edit of edits) {
@@ -411,7 +414,17 @@ export function applyCsvEdits(
     else if (current !== edit.from.trim())
       error = `${label}: el valor cambió desde la propuesta.`;
     else if (expected.has(cell)) error = `${label}: tiene más de un cambio.`;
-    else if (edit.column === "ID_PIEZA") {
+    else if (edit.column === "ID_PIEZA" && !edit.to.trim()) {
+      const key = pieceKey(current);
+      const count = (cleared.get(key) ?? 0) + 1;
+      cleared.set(key, count);
+      if (!current || (perKey.get(key) ?? 0) < 2)
+        error = `${label}: solo se puede quitar un ID_PIEZA repetido.`;
+      else if (edit.piece && pieceKey(edit.piece) !== key)
+        error = `${label}: no es una fila de «${edit.piece}».`;
+      else if (count >= (perKey.get(key) ?? 0))
+        error = `«${current}» quedaría sin ninguna fila en el CSV.`;
+    } else if (edit.column === "ID_PIEZA") {
       if (!stems.has(edit.to))
         error = `${label}: «${edit.to}» no es el nombre de ninguna pieza de la carpeta.`;
       else if (targets.has(pieceKey(edit.to)))
@@ -527,19 +540,22 @@ export function verifyCsvEdits({
     nextOverrides: overrides,
     excluded,
     targets: edits.map((edit) =>
-      edit.column === "ID_PIEZA"
-        ? {
-            piece:
-              images.find((i) => stem(i.name) === edit.to)?.name ?? edit.to,
-            csvLine: edit.csvLine,
-            kind: "row" as const,
-          }
-        : {
-            piece: edit.piece ?? "",
-            csvLine: edit.csvLine,
-            kind: "order" as const,
-            order: edit.order,
-          },
+      edit.column === "ID_PIEZA" && !edit.to.trim()
+        ? // The piece whose repeated ID was removed keeps a single row.
+          { piece: edit.piece ?? "", kind: "row" as const }
+        : edit.column === "ID_PIEZA"
+          ? {
+              piece:
+                images.find((i) => stem(i.name) === edit.to)?.name ?? edit.to,
+              csvLine: edit.csvLine,
+              kind: "row" as const,
+            }
+          : {
+              piece: edit.piece ?? "",
+              csvLine: edit.csvLine,
+              kind: "order" as const,
+              order: edit.order,
+            },
     ),
   });
 }

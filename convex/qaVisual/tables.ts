@@ -485,8 +485,27 @@ export const qaVisualTables = {
     proposals: v.optional(v.array(mappingProposal)),
     error: v.optional(v.string()),
   }).index("by_run_status", ["runId", "status"]),
+  // §5.5: the last answer of Gemini for each piece, with the fingerprint of what it saw. It
+  // is shown while the data of the piece is the same, whatever CSV version or review run.
+  qaVisualMappingProposals: defineTable({
+    campaignId: v.id("qaVisualCampaigns"),
+    piece: v.string(),
+    inputKey: v.string(),
+    proposal: mappingProposal,
+    model: v.optional(v.string()),
+  }).index("by_campaign_piece", ["campaignId", "piece"]),
+  // Last folder check of a campaign or a draft (§5.5), gzipped JSON of the inspection. The
+  // dialog shows it at once and checks Drive in the background.
+  qaVisualFolderChecks: defineTable({
+    campaignId: v.id("qaVisualCampaigns"),
+    /** Sources the check resolved; it is shown only while the campaign keeps them. */
+    selectionKey: v.string(),
+    data: v.bytes(),
+    checkedAt: v.number(),
+  }).index("by_campaign", ["campaignId"]),
   // §5.5: rows and orders chosen in the mapping panel and not applied yet, so closing the
-  // dialog loses nothing. They only apply to the CSV version they were chosen on.
+  // dialog loses nothing. A new CSV version starts from the last choices of the same file;
+  // the panel keeps only those that still fit the pieces.
   qaVisualMappingChoices: defineTable({
     campaignId: v.id("qaVisualCampaigns"),
     csvFileId: v.string(),

@@ -48,6 +48,7 @@ import {
 } from "../convex/qaVisual/model/productionCsv";
 import { buildRequirements } from "../convex/qaVisual/model/requirements";
 import { pieceKey } from "../convex/qaVisual/model/normalize";
+import { reviewInputKey } from "../convex/qaVisual/model/mappingReview";
 
 // A matrix in the newer template: the date of each order has its own column (FECHA, O) and the
 // same order is repeated once per date.
@@ -985,6 +986,8 @@ test("a scheduled mapping review reaches Gemini and saves its proposal without a
       import("../convex/qaVisual/equivalences"),
     "../convex/qaVisual/overrides.ts": () =>
       import("../convex/qaVisual/overrides"),
+    "../convex/qaVisual/sourceFiles.ts": () =>
+      import("../convex/qaVisual/sourceFiles"),
   });
   const component = new URL(
     "../node_modules/@convex-dev/workpool/dist/component/",
@@ -1053,7 +1056,11 @@ test("a scheduled mapping review reaches Gemini and saves its proposal without a
   const current = await user.query(api.qaVisual.mappingReviews.current, scope);
   assert.equal(current?.status, "finished");
   assert.equal(current.done, 1, JSON.stringify(current.failed));
-  assert.equal(current.proposals[0].csvLine, 3);
+  const answers = await user.query(api.qaVisual.mappingReviews.proposals, {
+    campaignId,
+  });
+  assert.equal(answers[0].csvLine, 3);
+  assert.ok(answers[0].inputKey);
   assert.equal(d.calls.model.length, 1);
   assert.equal(d.calls.writes.length, 0);
   const newer = { ...scope, csvVersion: "2" };
@@ -1065,4 +1072,93 @@ test("a scheduled mapping review reaches Gemini and saves its proposal without a
   const stale = await user.query(api.qaVisual.mappingReviews.current, newer);
   assert.match(stale!.failed[0].error, /CSV cambió/);
   assert.equal(d.calls.model.length, 1);
+});
+
+test("the team chooses the row of a repeated ID: the other rows lose the ID and keep their data", () => {
+  const id = stem(images[1].name);
+  // Two rows with the piece's name and different dates: nobody can tell which one it is.
+  const repeated = csv
+    .replace(`,${POST},`, `,${id},`)
+    .replace(`,${POST},`, `,${id},`);
+  const report = mappingReport({ images, csvText: repeated, matrix });
+  const problem = report.problems.find((p) => p.piece === images[1].name)!;
+  assert.equal(problem.status, "csv_duplicate");
+  assert.deepEqual(problem.csvLines, [2, 3]);
+  const clear = (csvLine: number, piece = images[1].name): EditRef => ({
+    csvLine,
+    column: "ID_PIEZA",
+    from: id,
+    to: "",
+    piece,
+  });
+  // Line 3 stays for the piece; line 2 keeps every other value, without ID.
+  const kept = verifyCsvEdits({
+    text: repeated,
+    edits: [clear(2)],
+    images,
+    matrix,
+  });
+  assert.ok(kept.ok, JSON.stringify(!kept.ok && kept.errors));
+  if (!kept.ok) return;
+  const lines = kept.text.split("\r\n");
+  assert.equal(lines[1], repeated.split("\r\n")[1].replace(`,${id},`, ",,"));
+  assert.equal(lines[2], repeated.split("\r\n")[2]);
+  const after = mappingReport({ images, csvText: kept.text, matrix });
+  assert.notEqual(
+    after.problems.find((p) => p.piece === images[1].name)?.status,
+    "csv_duplicate",
+  );
+  assert.ok(after.freeRows.some((row) => row.csvLine === 2 && !row.id));
+  // The piece never loses every row, and only a repeated ID of that piece can be removed.
+  const both = verifyCsvEdits({
+    text: repeated,
+    edits: [clear(2), clear(3)],
+    images,
+    matrix,
+  });
+  assert.ok(!both.ok && both.errors.some((e) => /sin ninguna fila/.test(e)));
+  const single = verifyCsvEdits({
+    text: repeated,
+    edits: [
+      {
+        csvLine: 4,
+        column: "ID_PIEZA",
+        from: STORY,
+        to: "",
+        piece: images[2].name,
+      },
+    ],
+    images,
+    matrix,
+  });
+  assert.ok(!single.ok && /repetido/.test(single.errors[0]));
+  const other = verifyCsvEdits({
+    text: repeated,
+    edits: [clear(2, images[0].name)],
+    images,
+    matrix,
+  });
+  assert.ok(!other.ok && /no es una fila/.test(other.errors[0]));
+});
+
+test("a saved answer of Gemini applies while the data it saw for the piece is the same", () => {
+  const keyOf = (text: string, piece: string) => {
+    const report = mappingReport({ images, csvText: text, matrix });
+    const problem = report.problems.find((p) => p.piece === piece)!;
+    return reviewInputKey(problem, report.freeRows);
+  };
+  const piece = images[1].name;
+  const key = keyOf(csv, piece);
+  assert.equal(keyOf(csv, piece), key);
+  // A row offered to the piece changes (its date is filled in): the answer expires.
+  assert.notEqual(
+    keyOf(csv.replace("FECHAS_MIERCOLES25.ai", "FECHAS_JUEVES26.ai"), piece),
+    key,
+  );
+  // Another piece gets its row: the rows offered to this one change too.
+  const linked = applyCsvEdits(csv, [idEdits[2]], images, matrix);
+  assert.ok(linked.ok);
+  assert.notEqual(keyOf(linked.ok ? linked.text : "", piece), key);
+  // A different piece has a different key with the same rows.
+  assert.notEqual(keyOf(csv, images[0].name), key);
 });

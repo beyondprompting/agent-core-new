@@ -7,9 +7,11 @@ import {
   type DriveFile,
 } from "./driveClient";
 import {
+  driveSources,
   encodeCsv,
   readFolderState,
   readMappingSources,
+  type SourceCache,
   type SourceSelection,
 } from "./driveSource.node";
 import type { LinkOverride } from "./model/contracts";
@@ -23,20 +25,13 @@ import {
   type Equivalence,
   type MappingProblem,
 } from "./model/mapping";
-import { rankRows } from "./model/similarity";
+import { offeredRows, reviewInputKey } from "./model/mappingReview";
 import { qaCsvFixer } from "./qaModels";
 
 /** The prompt is JSON for the model, not a Convex value: here columns may be keys again. */
 const asObject = (values: ColumnValue[] = []) =>
   Object.fromEntries(values.map(({ column, value }) => [column, value]));
-const valueOf = (values: ColumnValue[], column: string) =>
-  values.find((item) => item.column === column)?.value ?? "";
-
-/**
- * Free rows sent to the model for each piece without a row: the most similar ones. Sending
- * every free row with every piece made the request too long for large campaigns.
- */
-export const ROWS_PER_PIECE = 8;
+export { ROWS_PER_PIECE } from "./model/mappingReview";
 /**
  * Mapping review and CSV fixes (§5.5). Code detects the differences between the pieces, the
  * CSV and the matrix; Gemini explains them and proposes how to fix them, without changing
@@ -97,6 +92,8 @@ export type MappingSuggestion = {
   rejected?: string;
   /** Gemini did not answer for this piece (timeout, error or too many differences). */
   failed?: boolean;
+  /** Fingerprint of what the model saw for the piece (`reviewInputKey`). */
+  inputKey: string;
 };
 export type MappingReview = {
   error?: string;
@@ -110,14 +107,16 @@ type Context = {
   selection: SourceSelection;
   excluded: Set<string>;
   overrides: LinkOverride[];
+  /** Copies of the CSV and the matrix kept by Drive version; without it, Drive is read. */
+  sources?: SourceCache;
 };
 
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 
-async function load({ url, selection }: Context) {
+async function load({ url, selection, sources: cache }: Context) {
   const state = await readFolderState(url, selection);
   if ("error" in state) return { error: state.error ?? "" };
-  const sources = await readMappingSources(state);
+  const sources = await readMappingSources(state, cache);
   if (!sources?.csv.version)
     return { error: "Primero elegí la matriz y el CSV de la campaña." };
   return { state, sources };
@@ -198,24 +197,12 @@ export async function reviewMapping(
     (p) => p.status === "matrix_missing" || p.status === "matrix_ambiguous",
   );
   const free = new Map(report.freeRows.map((row) => [row.csvLine, row]));
-  const rowSize = (row: (typeof report.freeRows)[number]) => {
-    const width = Number(valueOf(row.values, "ANCHO_PX"));
-    const height = Number(valueOf(row.values, "ALTO_PX"));
-    return width && height ? { width, height } : undefined;
-  };
   // The rows offered to each piece; the model may only choose among them.
   const offered = new Map(
-    rowProblems.map((p) => [
-      p.piece,
-      rankRows(
-        { name: p.piece, width: p.width, height: p.height },
-        report.freeRows,
-        rowSize,
-      )
-        .slice(0, ROWS_PER_PIECE)
-        .map(({ row }) => row),
-    ]),
+    rowProblems.map((p) => [p.piece, offeredRows(p, report.freeRows)]),
   );
+  const inputKey = (problem: MappingProblem) =>
+    reviewInputKey(problem, report.freeRows);
 
   let output: z.infer<typeof reviewSchema> | undefined;
   let notice: string | undefined;
@@ -290,6 +277,7 @@ export async function reviewMapping(
       edits: [],
       equivalences: [],
       warnings: [],
+      inputKey: inputKey(problem),
       ...(notice ? { failed: true } : {}),
     };
     const row =
@@ -335,6 +323,7 @@ export async function reviewMapping(
       edits: [],
       equivalences: [],
       warnings: [],
+      inputKey: inputKey(problem),
       ...(notice ? { failed: true } : {}),
     };
     if (answer?.order && !candidate)
@@ -484,6 +473,10 @@ export async function applyCsvFix(
   const download = { name: sources.csv.name, content: verified.text };
   try {
     const written = await updateDriveFileContent(sources.csv, next, csvVersion);
+    // The new version is known: the next check does not download it.
+    await (context.sources ?? driveSources)
+      .rememberCsv(written, next)
+      .catch(() => undefined);
     return {
       applied: edits.length,
       csv: written,

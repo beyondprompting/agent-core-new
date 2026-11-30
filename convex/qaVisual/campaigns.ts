@@ -13,6 +13,8 @@ import { requireCampaign, requireQaAdmin } from "./access";
 import { isCurrentReview } from "./model/verdict";
 import { pieceClientStatus } from "./clientReview";
 import { clearCampaignReviews } from "./mappingReviews";
+import { deleteFolderChecks } from "./folderChecks";
+import { deleteCampaignSources } from "./sourceFiles";
 import { mappingLocked } from "./model/mappingStatus";
 
 const sourceSelection = v.object({
@@ -329,7 +331,8 @@ export const drafts = query({
 });
 
 /**
- * Deletes a draft with what was saved for it: exclusions, equivalences and choices. The CSV
+ * Deletes a draft with what was saved for it: exclusions, equivalences, choices, Gemini's
+ * answers, the last folder check and the copies of its CSV and matrix. The CSV
  * corrections already written in Drive stay, and so does their audit (without the draft).
  */
 export const discardDraft = mutation({
@@ -341,7 +344,9 @@ export const discardDraft = mutation({
       throw new ConvexError(
         "Solo se puede descartar una campaña sin terminar.",
       );
-    await clearCampaignReviews(ctx, campaignId);
+    await clearCampaignReviews(ctx, campaignId, { answers: true });
+    await deleteFolderChecks(ctx, campaignId);
+    await deleteCampaignSources(ctx, campaignId);
     for (const table of [
       "qaVisualLinkOverrides",
       "qaVisualEquivalences",

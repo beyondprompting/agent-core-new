@@ -83,9 +83,7 @@ export function ValueChange({
         <dt>Antes</dt>
         <dd>{before ? <Parts parts={diff.before} /> : <em>(vacío)</em>}</dd>
         <dt>Después</dt>
-        <dd>
-          <Parts parts={diff.after} />
-        </dd>
+        <dd>{after ? <Parts parts={diff.after} /> : <em>(vacío)</em>}</dd>
       </dl>
     </div>
   );

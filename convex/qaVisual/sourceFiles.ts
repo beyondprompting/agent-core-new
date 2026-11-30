@@ -1,5 +1,10 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery } from "../_generated/server";
+import type { Id } from "../_generated/dataModel";
+import {
+  internalMutation,
+  internalQuery,
+  type MutationCtx,
+} from "../_generated/server";
 import { sourceKind } from "./validators";
 
 export const find = internalQuery({
@@ -117,3 +122,64 @@ export const discard = internalMutation({
     }
   },
 });
+
+/**
+ * A source read for the mapping panel (§5.5) of a campaign or a draft, kept by its Drive
+ * version so the panel, Gemini and the CSV fixes do not download it again. Same format as
+ * the import's: the import of the campaign reuses it.
+ */
+export const remember = internalMutation({
+  args: {
+    campaignId: v.id("qaVisualCampaigns"),
+    kind: sourceKind,
+    driveFileId: v.string(),
+    driveVersion: v.string(),
+    md5: v.optional(v.string()),
+    sha256: v.string(),
+    name: v.string(),
+    mimeType: v.string(),
+    bytes: v.number(),
+    modifiedAt: v.number(),
+    storageId: v.id("_storage"),
+    parsedId: v.id("_storage"),
+    parserVersion: v.string(),
+  },
+  handler: async (ctx, { campaignId, ...source }) => {
+    const campaign = await ctx.db.get(campaignId);
+    const existing = await ctx.db
+      .query("qaVisualSourceFiles")
+      .withIndex("by_campaign_drive", (q) =>
+        q
+          .eq("campaignId", campaignId)
+          .eq("driveFileId", source.driveFileId)
+          .eq("driveVersion", source.driveVersion),
+      )
+      .unique();
+    if (!campaign || campaign.status === "archived" || existing) {
+      // Another action saved it first (or the campaign is gone): keep the stored copy.
+      if (existing?.storageId !== source.storageId)
+        await ctx.storage.delete(source.storageId);
+      if (existing?.parsedId !== source.parsedId)
+        await ctx.storage.delete(source.parsedId);
+      return existing?._id ?? null;
+    }
+    return ctx.db.insert("qaVisualSourceFiles", { campaignId, ...source });
+  },
+});
+
+/** Files of a discarded draft: it has no import that may use them. */
+export async function deleteCampaignSources(
+  ctx: MutationCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+) {
+  const blobs = new Set<Id<"_storage">>();
+  for (const row of await ctx.db
+    .query("qaVisualSourceFiles")
+    .withIndex("by_campaign_drive", (q) => q.eq("campaignId", campaignId))
+    .collect()) {
+    blobs.add(row.storageId);
+    if (row.parsedId) blobs.add(row.parsedId);
+    await ctx.db.delete(row._id);
+  }
+  for (const id of blobs) await ctx.storage.delete(id);
+}

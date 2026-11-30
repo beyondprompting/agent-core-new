@@ -2229,3 +2229,38 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
     display: none;
   }
 }
+
+/* Rows with the same ID_PIEZA, offered side by side: the team chooses. */
+.qa-campaigns .qc-tie-rows {
+  background: var(--qc-surface);
+}
+.qa-campaigns .qc-tie-rows .qc-tags {
+  flex-wrap: wrap;
+}
+
+/* Pieces left out of the analysis, above the dialog footer. */
+.qa-campaigns .qc-unlinked {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 9px 24px;
+  border-top: 1px solid var(--qc-line);
+  background: var(--qc-warning-bg);
+  color: var(--qc-warning);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.qa-campaigns .qc-unlinked svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.qa-campaigns .qc-unlinked p {
+  margin: 0;
+  color: var(--qc-text);
+}
+.qa-campaigns .qc-unlinked b {
+  color: var(--qc-warning);
+  font-weight: 650;
+}

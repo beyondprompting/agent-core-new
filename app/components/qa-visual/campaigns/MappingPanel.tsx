@@ -1,6 +1,16 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
-import type { Proposal } from "@/convex/qaVisual/model/mappingReview";
+import {
+  reviewInputKey,
+  type Proposal,
+} from "@/convex/qaVisual/model/mappingReview";
 import type { FunctionArgs } from "convex/server";
 import {
   AlertCircle,
@@ -164,6 +174,10 @@ function download(name: string, content: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Same data in every column shown: two rows that nothing tells apart. */
+const rowData = (row: Row) =>
+  JSON.stringify(row.values.map((v) => [v.column, v.value]));
+
 /** Changes of the CSV that the choices of the panel produce. */
 function choiceEdits(
   problems: Problem[],
@@ -171,10 +185,34 @@ function choiceEdits(
   rows: Ready["freeRows"],
   suggestions: Map<string, Suggestion>,
 ): Edit[] {
+  const lineOwner = new Map(
+    Object.entries(choices).flatMap(([piece, c]) =>
+      c.csvLine !== undefined ? [[c.csvLine, piece] as const] : [],
+    ),
+  );
   return problems.flatMap((problem): Edit[] => {
     const choice = choices[problem.piece];
     const suggestion = suggestions.get(problem.piece);
     if (!choice) return [];
+    if (problem.status === "csv_duplicate") {
+      // The chosen row keeps the ID; the other rows lose it, unless another piece takes them.
+      if (choice.csvLine === undefined) return [];
+      return (problem.csvLines ?? []).flatMap((line): Edit[] => {
+        const row = rows.find((r) => r.csvLine === line);
+        if (line === choice.csvLine || !row || lineOwner.has(line)) return [];
+        return [
+          {
+            csvLine: line,
+            column: "ID_PIEZA",
+            from: row.id,
+            to: "",
+            piece: problem.piece,
+            reason: `El ID está repetido: queda solo en la línea ${choice.csvLine}, la fila elegida para la pieza.`,
+            origin: "manual",
+          },
+        ];
+      });
+    }
     if (choice.csvLine !== undefined) {
       const row = rows.find((r) => r.csvLine === choice.csvLine);
       if (!row) return [];
@@ -312,6 +350,10 @@ export function MappingPanel({
   const exclusions = useQuery(api.qaVisual.overrides.exclusions, {
     campaignId,
   });
+  // Gemini's saved answers, one per piece; each is shown while the piece's data is the same.
+  const answers = useQuery(api.qaVisual.mappingReviews.proposals, {
+    campaignId,
+  });
   const equivalences = useQuery(api.qaVisual.equivalences.list, {
     campaignId,
   });
@@ -352,6 +394,14 @@ export function MappingPanel({
   const [query, setQuery] = useState("");
   // Search and «Ver todas» of the rows offered to one piece.
   const [picker, setPicker] = useState({ piece: "", text: "", all: false });
+  // Buttons of the list, to move with the arrow keys and keep the selected one in view.
+  const pieceButtons = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => {
+    if (view?.kind === "piece")
+      pieceButtons.current
+        .get(view.piece)
+        ?.scrollIntoView({ block: "nearest" });
+  }, [view]);
   const ready = mapping.status === "ready" ? mapping : undefined;
   const csvFile =
     ready && selection.csvFileId
@@ -369,26 +419,63 @@ export function MappingPanel({
     csvFile ? { campaignId, ...csvFile } : "skip",
   );
   const loadingReview =
-    Boolean(csvFile) && (review === undefined || saved === undefined);
+    Boolean(csvFile) &&
+    (review === undefined || saved === undefined || answers === undefined);
   const busy = disabled || Boolean(pending) || loadingReview;
   const locked = busy || Boolean(reviewing);
   const mappingBusy = Boolean(pending) || Boolean(reviewing) || loadingReview;
   useEffect(() => {
     onBusy(mappingBusy);
   }, [mappingBusy, onBusy]);
+  // What Gemini would see now for each piece: a saved answer applies while it is the same.
+  const inputKeys = useMemo(
+    () =>
+      new Map(
+        ready?.problems.map((p) => [
+          p.piece,
+          reviewInputKey(p, ready.freeRows),
+        ]),
+      ),
+    [ready],
+  );
   const { choices, suggestions } = useMemo(() => {
-    const open = new Set(ready?.problems.map((p) => p.piece));
+    const problems = new Map(ready?.problems.map((p) => [p.piece, p]));
+    const free = new Map(ready?.freeRows.map((r) => [r.csvLine, r]));
+    // A choice saved on another CSV version is kept only while it still fits the piece.
+    const fits = (problem: Problem, choice: Choice) => {
+      if (choice.csvLine !== undefined)
+        return problem.status === "csv_duplicate"
+          ? Boolean(problem.csvLines?.includes(choice.csvLine))
+          : problem.status === "csv_missing" && free.has(choice.csvLine);
+      if (choice.order !== undefined)
+        return Boolean(problem.candidates?.some((c) => c.row === choice.order));
+      return true;
+    };
     // An empty manual choice records that the user dismissed the automatic choice.
     const choices: Record<string, Choice> = Object.create(null);
     const suggestions = new Map<string, Suggestion>();
     const taken = new Map<number, string>();
     for (const { piece, ...choice } of saved ?? []) {
-      if (!open.has(piece)) continue;
+      const problem = problems.get(piece);
+      if (!problem || !fits(problem, choice)) continue;
       choices[piece] = choice;
       if (choice.csvLine !== undefined) taken.set(choice.csvLine, piece);
     }
-    for (const proposal of review?.proposals ?? []) {
-      if (!open.has(proposal.piece)) continue;
+    // Two free rows with the same data: the team chooses, not Gemini nor the panel.
+    const twins = (line: number) => {
+      const row = free.get(line);
+      return row
+        ? ready!.freeRows.filter(
+            (r) =>
+              r.csvLine !== line &&
+              !taken.has(r.csvLine) &&
+              rowData(r) === rowData(row),
+          )
+        : [];
+    };
+    for (const { inputKey, model: _, ...proposal } of answers ?? []) {
+      const problem = problems.get(proposal.piece);
+      if (!problem || inputKeys.get(proposal.piece) !== inputKey) continue;
       suggestions.set(proposal.piece, proposal);
       if (choices[proposal.piece]) continue;
       if (proposal.hasEdits && proposal.csvLine !== undefined) {
@@ -398,6 +485,16 @@ export function MappingPanel({
             csvLine: undefined,
             hasEdits: false,
             rejected: `La fila de la línea ${proposal.csvLine} ya está elegida para otra pieza. Elegí la fila a mano.`,
+          });
+          continue;
+        }
+        const same = twins(proposal.csvLine);
+        if (same.length) {
+          suggestions.set(proposal.piece, {
+            ...proposal,
+            csvLine: undefined,
+            hasEdits: false,
+            rejected: `Las líneas ${[proposal.csvLine, ...same.map((r) => r.csvLine)].join(" y ")} tienen los mismos datos: elegí vos cuál es la de esta pieza.`,
           });
           continue;
         }
@@ -411,15 +508,16 @@ export function MappingPanel({
       }
     }
     for (const { piece, error } of review?.failed ?? [])
-      suggestions.set(piece, {
-        piece,
-        source: "code",
-        explanation: error,
-        hasEdits: false,
-        failed: true,
-      });
+      if (!suggestions.has(piece))
+        suggestions.set(piece, {
+          piece,
+          source: "code",
+          explanation: error,
+          hasEdits: false,
+          failed: true,
+        });
     return { choices, suggestions };
-  }, [ready, review, saved]);
+  }, [ready, review, saved, answers, inputKeys]);
   const scheduled = useMemo(() => new Set(reviewing?.scheduled), [reviewing]);
   const edits = useMemo(
     () =>
@@ -469,6 +567,10 @@ export function MappingPanel({
   const discardChoices = () =>
     saveManual(Object.keys(choices).map((piece) => ({ piece })));
 
+  // Pieces Gemini has not answered for their current data (new, changed or failed).
+  const unreviewed = (ready?.problems ?? [])
+    .map((p) => p.piece)
+    .filter((piece) => suggestions.get(piece)?.source !== "ai");
   const askGemini = () =>
     run("start", async () => {
       if (!ready || !csvFile) return;
@@ -476,9 +578,9 @@ export function MappingPanel({
         campaignId,
         selection,
         csvVersion: csvFile.csvVersion,
-        previous: review?.id,
-        restart: review?.status === "finished" && !review.failed.length,
-        pieces: ready.groups.flatMap((g) => g.pieces),
+        pieces: unreviewed.length
+          ? unreviewed
+          : ready.groups.flatMap((g) => g.pieces),
       });
       setChecked(undefined);
       setAuthorized(false);
@@ -583,6 +685,7 @@ export function MappingPanel({
     );
 
   const complete = ready.unmapped === 0;
+  const reviewedCount = ready.problems.length - unreviewed.length;
   const byPiece = new Map(ready.problems.map((p) => [p.piece, p]));
   // Pieces in the order of the groups: the list and «Siguiente» follow it.
   const ordered = ready.groups.flatMap((g) =>
@@ -601,7 +704,11 @@ export function MappingPanel({
     return "pending";
   };
   const pendingCount = ordered.filter((p) => stateOf(p) === "pending").length;
-  const fallback = ordered.find((p) => stateOf(p) === "pending") ?? ordered[0];
+  const needle = fold(query.trim());
+  const matches = (piece: string) => !needle || fold(piece).includes(needle);
+  const visible = ordered.filter(matches);
+  // Until one is chosen, the first piece of the list is the selected one (and stays so).
+  const fallback = visible[0] ?? ordered[0];
   const current: View | undefined =
     view && (view.kind !== "piece" || byPiece.has(view.piece))
       ? view
@@ -615,8 +722,6 @@ export function MappingPanel({
       (p) => stateOf(p) === "pending",
     );
   })();
-  const needle = fold(query.trim());
-  const matches = (piece: string) => !needle || fold(piece).includes(needle);
   const others = [
     {
       kind: "orphans" as const,
@@ -636,6 +741,27 @@ export function MappingPanel({
   ].filter((item) => item.count > 0);
   const percent = (n: number) =>
     `${ready.total ? (n / ready.total) * 100 : 0}%`;
+
+  /** ↑ ↓ (and Inicio, Fin) move through the pieces of the list. */
+  function moveInList(event: KeyboardEvent<HTMLElement>) {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    if (!visible.length) return;
+    // Not while typing in the search box or using a checkbox with the keyboard.
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    event.preventDefault();
+    const at = currentPiece ? visible.indexOf(currentPiece) : -1;
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? visible.length - 1
+          : event.key === "ArrowDown"
+            ? Math.min(at + 1, visible.length - 1)
+            : Math.max(at - 1, 0);
+    const piece = visible[next];
+    setView({ kind: "piece", piece });
+    pieceButtons.current.get(piece)?.focus();
+  }
 
   const toggleChosen = (piece: string, on: boolean) =>
     setChosen((list) =>
@@ -699,6 +825,44 @@ export function MappingPanel({
     );
   }
 
+  /** Rows with the same value in every column shown. */
+  function sameRows(rows: Row[]) {
+    return rows.every((row) => rowData(row) === rowData(rows[0]));
+  }
+
+  /** The columns in which a row differs from the others of its group, as tags. */
+  function rowDifferences(row: Row, group: Row[]) {
+    const columns = row.values
+      .map((v) => v.column)
+      .filter(
+        (column) =>
+          column !== "ID_PIEZA" &&
+          group.some(
+            (other) =>
+              valueOf(other.values, column) !== valueOf(row.values, column),
+          ),
+      );
+    // Columns empty in this row but filled in another one also tell them apart.
+    for (const other of group)
+      for (const v of other.values)
+        if (
+          v.column !== "ID_PIEZA" &&
+          !columns.includes(v.column) &&
+          valueOf(row.values, v.column) !== v.value
+        )
+          columns.push(v.column);
+    if (!columns.length) return null;
+    return (
+      <span className="qc-tags">
+        {columns.map((column) => (
+          <span key={column} className="qc-tag">
+            {column}: {valueOf(row.values, column) || "(vacío)"}
+          </span>
+        ))}
+      </span>
+    );
+  }
+
   /** «¿Cuál es la fila de esta pieza?»: one suggested row and the others on demand. */
   function rowSection(problem: Problem, choice: Choice) {
     const pieceSet = new Set(words(stem(problem.piece)));
@@ -750,11 +914,22 @@ export function MappingPanel({
       return owner && owner !== problem.piece ? owner : undefined;
     };
     const best = ranked.find(({ row }) => !takenBy(row));
+    // Free rows with the same ID as the best one: nothing in the name tells them apart, so
+    // the panel shows them together and the team chooses.
+    const ties = best
+      ? ranked.filter(
+          (item) =>
+            !takenBy(item.row) &&
+            fold(item.row.id) === fold(best.row.id) &&
+            item.score === best.score,
+        )
+      : [];
+    const tied = ties.length > 1;
     const own = picker.piece === problem.piece;
     const open = own && picker.all;
     const search = fold((own ? picker.text : "").trim());
     const others = ranked
-      .filter((item) => item !== best)
+      .filter((item) => item !== best && !(tied && ties.includes(item)))
       .filter(
         ({ row }) =>
           !search ||
@@ -769,7 +944,71 @@ export function MappingPanel({
         <h4 className="qc-question">
           ¿Cuál es la fila de esta pieza en el CSV?
         </h4>
-        {best && (
+        {best && tied && (
+          <div className="qc-suggest">
+            <div className="qc-suggest-head">
+              <span className="qc-tag warn">Mismo ID_PIEZA</span>
+              <b>
+                Líneas{" "}
+                {ties
+                  .map(({ row }) => row.csvLine)
+                  .join(", ")
+                  .replace(/, (\d+)$/, " y $1")}
+              </b>
+            </div>
+            <p className="qc-mapping-note">
+              {ties.length === 2 ? "Las dos filas" : `Las ${ties.length} filas`}{" "}
+              tienen el mismo ID_PIEZA
+              {sameRows(ties.map((t) => t.row))
+                ? " y los mismos datos: nada indica cuál es la de esta pieza. Elegila vos. Si corresponden a fechas o versiones distintas, completalo en el CSV en Drive y tocá «Actualizar»."
+                : ". Elegí la que corresponde a esta pieza según los datos en los que difieren."}
+            </p>
+            <ValueChange
+              label="Su ID_PIEZA quedaría así"
+              before={best.row.id}
+              after={stem(problem.piece)}
+              mono
+            />
+            <ul className="qc-picks qc-tie-rows">
+              {ties.map(({ row }) => (
+                <li key={row.csvLine}>
+                  <div>
+                    <span className="qc-pick-title">
+                      <b>Línea {row.csvLine}</b>
+                      {rowFacts(problem, row)}
+                    </span>
+                    {rowDifferences(
+                      row,
+                      ties.map((t) => t.row),
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="qc-button secondary small"
+                    disabled={busy}
+                    onClick={() =>
+                      choose(problem.piece, { csvLine: row.csvLine })
+                    }
+                  >
+                    Usar la línea {row.csvLine}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {!open && ranked.length > ties.length && (
+              <button
+                type="button"
+                className="qc-link-button"
+                onClick={() =>
+                  setPicker({ piece: problem.piece, text: "", all: true })
+                }
+              >
+                Ninguna: ver otras filas ({ranked.length - ties.length})
+              </button>
+            )}
+          </div>
+        )}
+        {best && !tied && (
           <div className="qc-suggest">
             <div className="qc-suggest-head">
               <span className="qc-tag primary">Sugerida</span>
@@ -862,6 +1101,111 @@ export function MappingPanel({
             </ul>
           </div>
         )}
+      </section>
+    );
+  }
+
+  /**
+   * The name of the piece is the ID of several rows with different data. The team chooses
+   * which one is the piece's row; the others lose the ID (their data stays) so they can be
+   * chosen for other pieces. Nothing is decided by the panel.
+   */
+  function duplicateSection(problem: Problem, choice: Choice) {
+    const lines = problem.csvLines ?? [];
+    const rows = lines.flatMap((line) => {
+      const row = ready!.freeRows.find((r) => r.csvLine === line);
+      return row ? [row] : [];
+    });
+    const ownerOf = (line: number) => {
+      const owner = takenLines.get(line);
+      return owner && owner !== problem.piece ? owner : undefined;
+    };
+    const kept = rows.find((row) => row.csvLine === choice.csvLine);
+    if (kept)
+      return (
+        <div className="qc-done">
+          <CircleCheck size={18} aria-hidden />
+          <div>
+            <div className="qc-done-head">
+              <strong>Línea {kept.csvLine} del CSV</strong>
+              {rowFacts(problem, kept)}
+            </div>
+            <ul className="qc-diffs">
+              {rows
+                .filter((row) => row !== kept)
+                .map((row) => {
+                  const owner = ownerOf(row.csvLine);
+                  return (
+                    <li key={row.csvLine}>
+                      <b>Línea {row.csvLine}</b>
+                      {owner ? (
+                        <span>
+                          pasa a ser la fila de{" "}
+                          <code>
+                            <Name text={stem(owner)} />
+                          </code>
+                        </span>
+                      ) : (
+                        <span>
+                          se le quita el ID_PIEZA; sus datos quedan para otra
+                          pieza
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+            </ul>
+          </div>
+          <button
+            type="button"
+            className="qc-link-button"
+            disabled={busy}
+            onClick={() => choose(problem.piece, undefined)}
+          >
+            Cambiar
+          </button>
+        </div>
+      );
+    return (
+      <section className="qc-detail-section">
+        <h4 className="qc-question">
+          ¿Cuál de estas filas es la de esta pieza?
+        </h4>
+        <div className="qc-suggest">
+          <p className="qc-mapping-note">
+            Las {rows.length} filas tienen este nombre en ID_PIEZA pero datos
+            distintos, así que no se sabe contra cuál revisar la pieza. La que
+            elijas queda con el ID; a las otras se les quita el ID_PIEZA (el
+            resto de sus datos no cambia) y las podés elegir para otras piezas.
+          </p>
+          <ul className="qc-picks qc-tie-rows">
+            {rows.map((row) => {
+              const owner = ownerOf(row.csvLine);
+              return (
+                <li key={row.csvLine}>
+                  <div>
+                    <span className="qc-pick-title">
+                      <b>Línea {row.csvLine}</b>
+                      {rowFacts(problem, row)}
+                    </span>
+                    {rowDifferences(row, rows)}
+                  </div>
+                  <button
+                    type="button"
+                    className="qc-button secondary small"
+                    disabled={busy || Boolean(owner)}
+                    title={owner ? `Elegida para ${owner}` : undefined}
+                    onClick={() =>
+                      choose(problem.piece, { csvLine: row.csvLine })
+                    }
+                  >
+                    {owner ? "En uso" : `Usar la línea ${row.csvLine}`}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       </section>
     );
   }
@@ -1221,12 +1565,8 @@ export function MappingPanel({
         ) : (
           <>
             {problem.status === "csv_missing" && rowSection(problem, choice)}
-            {problem.status === "csv_duplicate" && (
-              <p className="qc-mapping-note">
-                Elegí estas filas desde las otras piezas de la lista, o borrá la
-                que sobra en Drive y tocá «Actualizar».
-              </p>
-            )}
+            {problem.status === "csv_duplicate" &&
+              duplicateSection(problem, choice)}
             {problem.status === "matrix_missing" &&
               orderSection(problem, choice)}
             {problem.status === "matrix_ambiguous" && (
@@ -1597,23 +1937,22 @@ export function MappingPanel({
           {loading && (
             <span className="qc-loading inline" role="status">
               <LoaderCircle size={14} className="qc-spin" aria-hidden />
-              Actualizando…
+              Comprobando Drive…
             </span>
           )}
-          {review && (
+          {reviewing ? (
             <span className="qc-loading inline" role="status">
-              {reviewing && (
-                <LoaderCircle size={14} className="qc-spin" aria-hidden />
-              )}
-              {review.status === "stopped"
-                ? "Detenida · "
-                : reviewing
-                  ? "Revisando · "
-                  : ""}
-              {review.done} de {review.total} revisadas
-              {review.failed.length > 0 &&
-                ` · ${review.failed.length} con error`}
+              <LoaderCircle size={14} className="qc-spin" aria-hidden />
+              Revisando · {reviewing.done} de {reviewing.total}
             </span>
+          ) : (
+            reviewedCount > 0 && (
+              <span className="qc-loading inline" role="status">
+                {reviewedCount} de {ready.problems.length} revisadas por Gemini
+                {(review?.failed.length ?? 0) > 0 &&
+                  ` · ${review!.failed.length} con error`}
+              </span>
+            )
           )}
           {reviewing ? (
             <button
@@ -1631,17 +1970,15 @@ export function MappingPanel({
               <button
                 type="button"
                 className="qc-button secondary small"
-                disabled={busy || review === undefined || saved === undefined}
+                disabled={busy}
                 onClick={() => void askGemini()}
               >
                 <Sparkles size={14} aria-hidden />
-                {review?.status === "stopped"
-                  ? "Continuar revisión"
-                  : review?.failed.length
-                    ? "Reintentar piezas con error"
-                    : review
-                      ? "Volver a revisar con Gemini"
-                      : "Revisar con Gemini"}
+                {!unreviewed.length
+                  ? "Volver a revisar con Gemini"
+                  : reviewedCount
+                    ? `Revisar ${unreviewed.length} ${unreviewed.length === 1 ? "pieza" : "piezas"} con Gemini`
+                    : "Revisar con Gemini"}
               </button>
             )
           )}
@@ -1703,7 +2040,7 @@ export function MappingPanel({
               )}
             </div>
           )}
-          <div className="qc-piece-groups">
+          <div className="qc-piece-groups" onKeyDown={moveInList}>
             {ready.groups.map((group) => {
               const pieces = group.pieces.filter(
                 (piece) => byPiece.has(piece) && matches(piece),
@@ -1737,7 +2074,20 @@ export function MappingPanel({
                           />
                           <button
                             type="button"
+                            ref={(node) => {
+                              if (node) pieceButtons.current.set(piece, node);
+                              else pieceButtons.current.delete(piece);
+                            }}
+                            // One stop for the list: the arrows move inside it.
+                            tabIndex={
+                              active ||
+                              (piece === visible[0] &&
+                                !visible.includes(currentPiece ?? ""))
+                                ? 0
+                                : -1
+                            }
                             aria-current={active || undefined}
+                            aria-keyshortcuts="ArrowUp ArrowDown"
                             onClick={() => setView({ kind: "piece", piece })}
                           >
                             <span className="qc-piece-name">

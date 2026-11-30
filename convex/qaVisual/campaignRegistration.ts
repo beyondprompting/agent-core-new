@@ -1,5 +1,6 @@
 "use node";
 
+import { gzipSync } from "node:zlib";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import { action, internalAction, type ActionCtx } from "../_generated/server";
@@ -26,6 +27,8 @@ import { equivalence } from "./equivalences";
 import type { BatchResult } from "./mappingReviews";
 import type { LinkOverride } from "./model/contracts";
 import type { Equivalence } from "./model/mapping";
+import { sourceSelectionKey } from "./model/mappingReview";
+import { campaignSources } from "./sourceCache.node";
 
 type RegistrationResult =
   | { name: string; campaignId: string }
@@ -68,6 +71,31 @@ async function savedLinks(ctx: ActionCtx, campaignId: Id<"qaVisualCampaigns">) {
 }
 
 /**
+ * Saves the check so the dialog shows it at once next time (§5.5). Only a check of the
+ * folder (not an error) is saved; failing to save it never fails the action.
+ */
+async function rememberCheck(
+  ctx: ActionCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+  inspection: FolderInspection | undefined,
+) {
+  if (!inspection || !("folder" in inspection)) return;
+  try {
+    const data = gzipSync(JSON.stringify(inspection));
+    await ctx.runMutation(internal.qaVisual.folderChecks.save, {
+      campaignId,
+      selectionKey: sourceSelectionKey(inspection.selection),
+      data: data.buffer.slice(
+        data.byteOffset,
+        data.byteOffset + data.byteLength,
+      ) as ArrayBuffer,
+    });
+  } catch (error) {
+    console.warn("QA Visual: no se pudo guardar la verificación", error);
+  }
+}
+
+/**
  * Step 2 → 3 of the dialog: saves the verified folder as a draft campaign (or resumes the
  * draft of the same folder), so what is decided about the pieces is saved as it happens.
  */
@@ -81,8 +109,16 @@ export const startDraft = action({
     | { error: string; inspection?: FolderInspection }
   > => {
     await ctx.runQuery(internal.qaVisual.access.viewerIsQaAdmin, {});
+    // What is read now is kept for the draft once it exists.
+    const sources = campaignSources(ctx);
     try {
-      const preview = await inspectDriveFolder(url, chosen);
+      const preview = await inspectDriveFolder(
+        url,
+        chosen,
+        undefined,
+        undefined,
+        sources,
+      );
       if (!("folder" in preview) || !preview.ok)
         return {
           inspection: preview,
@@ -104,6 +140,7 @@ export const startDraft = action({
         return { error: "Esta carpeta ya está registrada." };
       if (result.status === "archived")
         return { error: "Esta carpeta pertenece a una campaña archivada." };
+      await sources.attach(result.campaignId);
       // A resumed draft may already have exclusions and equivalences.
       const links = await savedLinks(ctx, result.campaignId);
       const inspection =
@@ -113,8 +150,10 @@ export const startDraft = action({
               chosen,
               links.excluded,
               links.overrides,
+              sources,
             )
           : preview;
+      await rememberCheck(ctx, result.campaignId, inspection);
       return { campaignId: result.campaignId, inspection };
     } catch (error) {
       if (error instanceof DriveFolderError) return { error: error.message };
@@ -148,6 +187,7 @@ export const add = action({
         chosen,
         links.excluded,
         links.overrides,
+        campaignSources(ctx, campaignId),
       );
       if (!("folder" in preview) || !preview.ok)
         return {
@@ -196,12 +236,15 @@ export const inspectCampaign = action({
       // The dialog always sends its whole selection (it starts from the saved one), so a
       // cleared folder or file goes back to automatic detection.
       const links = await savedLinks(ctx, campaignId);
-      return await inspectDriveFolder(
+      const inspection = await inspectDriveFolder(
         folderUrl(campaign.driveFolderId),
         chosen,
         links.excluded,
         links.overrides,
+        campaignSources(ctx, campaignId),
       );
+      await rememberCheck(ctx, campaignId, inspection);
+      return inspection;
     } catch {
       return {
         ok: false,
@@ -225,6 +268,9 @@ export const chooseSources = action({
     const preview = await inspectDriveFolder(
       folderUrl(campaign.driveFolderId),
       chosen,
+      undefined,
+      undefined,
+      campaignSources(ctx, campaignId),
     );
     if ("error" in preview)
       return { error: preview.error, inspection: preview };
@@ -259,6 +305,7 @@ export const createCsv = action({
     await ctx.runQuery(internal.qaVisual.access.viewerIsQaAdmin, {});
     let target = url;
     const current: SourceSelection = chosen;
+    const sources = campaignSources(ctx, campaignId);
     if (campaignId) {
       const campaign = await ctx.runQuery(
         internal.qaVisual.campaigns.getEditable,
@@ -270,7 +317,7 @@ export const createCsv = action({
     if (!target) return { error: "Pegá un enlace de carpeta de Google Drive." };
     let result: CsvCreation;
     try {
-      result = await createProductionCsv(target, current);
+      result = await createProductionCsv(target, current, sources);
     } catch (error) {
       console.error("QA Visual: no se pudo crear el CSV de producción", error);
       const message = error instanceof Error ? error.message : "";
@@ -285,10 +332,13 @@ export const createCsv = action({
     let inspection: FolderInspection | undefined;
     for (let attempt = 0; attempt < 4; attempt++) {
       if (attempt) await new Promise((resolve) => setTimeout(resolve, 1000));
-      inspection = await inspectDriveFolder(target, {
-        ...current,
-        csvFileId: result.created.id,
-      }).catch(() => undefined);
+      inspection = await inspectDriveFolder(
+        target,
+        { ...current, csvFileId: result.created.id },
+        undefined,
+        undefined,
+        sources,
+      ).catch(() => undefined);
       if (
         inspection &&
         "folder" in inspection &&
@@ -296,6 +346,7 @@ export const createCsv = action({
       )
         break;
     }
+    if (campaignId) await rememberCheck(ctx, campaignId, inspection);
     return { ...result, inspection };
   },
 });
@@ -312,6 +363,7 @@ async function mappingTarget(
       excluded: Set<string>;
       overrides: LinkOverride[];
       campaign?: Doc<"qaVisualCampaigns">;
+      sources?: ReturnType<typeof campaignSources>;
     }
 > {
   await ctx.runQuery(internal.qaVisual.access.viewerIsQaAdmin, {});
@@ -327,6 +379,7 @@ async function mappingTarget(
     url: folderUrl(campaign.driveFolderId),
     ...(await savedLinks(ctx, campaignId)),
     campaign,
+    sources: campaignSources(ctx, campaignId),
   };
 }
 const where = {
@@ -374,7 +427,12 @@ export const reviewBatch = internalAction({
       return { proposals: [], error: "La revisión ya no está disponible." };
     const links = await savedLinks(ctx, input.campaignId);
     const result = await review(
-      { url: folderUrl(input.folderId), selection: input.selection, ...links },
+      {
+        url: folderUrl(input.folderId),
+        selection: input.selection,
+        ...links,
+        sources: campaignSources(ctx, input.campaignId),
+      },
       input.pieces,
       { id: input.selection.csvFileId!, version: input.csvVersion },
     );
@@ -384,7 +442,16 @@ export const reviewBatch = internalAction({
     return {
       model: result.model,
       proposals: result.suggestions.map(
-        ({ piece, source, explanation, csvLine, order, rejected, edits }) => ({
+        ({
+          piece,
+          source,
+          explanation,
+          csvLine,
+          order,
+          rejected,
+          edits,
+          inputKey,
+        }) => ({
           piece,
           source,
           explanation,
@@ -392,6 +459,7 @@ export const reviewBatch = internalAction({
           order,
           rejected,
           hasEdits: edits.length > 0,
+          inputKey,
         }),
       ),
     };
@@ -475,7 +543,10 @@ export const applyCsvFix = action({
       chosen,
       target.excluded,
       target.overrides,
+      target.sources,
     ).catch(() => undefined);
+    if (target.campaign)
+      await rememberCheck(ctx, target.campaign._id, inspection);
     return { ...response, inspection };
   },
 });
@@ -533,7 +604,9 @@ export const approveEquivalence = action({
       chosen,
       target.excluded,
       overrides,
+      target.sources,
     ).catch(() => undefined);
+    await rememberCheck(ctx, campaignId, inspection);
     return { ...(inspection ? { inspection } : {}) };
   },
 });
