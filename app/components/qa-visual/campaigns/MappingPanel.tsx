@@ -27,6 +27,7 @@ import {
   rankRows,
 } from "@/convex/qaVisual/model/similarity";
 import type { FolderInspection, SourceSelection } from "./FolderChecklist";
+import { InlineChange, ValueChange } from "./ValueChange";
 
 type Mapping = NonNullable<
   Extract<FolderInspection, { folder: unknown }>["mapping"]
@@ -52,6 +53,7 @@ type View =
 
 /** Names of the identity columns for people. */
 const columnName: Record<string, string> = {
+  ID_PIEZA: "ID_PIEZA",
   CAMPAÑA: "Campaña",
   FASE: "Fase",
   CANAL: "Canal",
@@ -721,12 +723,17 @@ export function MappingPanel({
         <div className="qc-done">
           <CircleCheck size={18} aria-hidden />
           <div>
-            <strong>Elegiste la línea {picked.row.csvLine} del CSV</strong>
-            <p>
-              Al aplicar los cambios, el ID de esa fila pasa a ser el nombre de
-              esta pieza.
-            </p>
-            {rowFacts(problem, picked.row)}
+            <div className="qc-done-head">
+              <strong>Línea {picked.row.csvLine} del CSV</strong>
+              {rowFacts(problem, picked.row)}
+              {geminiTag(problem, choice)}
+            </div>
+            <ValueChange
+              label="Se corrige su ID_PIEZA"
+              before={picked.row.id}
+              after={stem(problem.piece)}
+              mono
+            />
           </div>
           <button
             type="button"
@@ -769,9 +776,12 @@ export function MappingPanel({
               <b>Línea {best.row.csvLine}</b>
               {rowFacts(problem, best.row)}
             </div>
-            <code className="qc-option-id" title="ID actual de la fila">
-              <Name text={best.row.id || "(sin ID)"} other={pieceSet} />
-            </code>
+            <ValueChange
+              label="Su ID_PIEZA quedaría así"
+              before={best.row.id}
+              after={stem(problem.piece)}
+              mono
+            />
             <div className="qc-suggest-actions">
               <button
                 type="button"
@@ -856,20 +866,73 @@ export function MappingPanel({
     );
   }
 
-  /** The differences of an order with the CSV row, in plain words. */
-  function differenceList(order: Candidate) {
+  /**
+   * The differences of an order with the CSV row. `compare`: what each file says, side by
+   * side; `fix`: the CSV value that is replaced by the matrix value.
+   */
+  function differenceList(order: Candidate, mode: "compare" | "fix") {
+    if (mode === "fix")
+      return (
+        <ul className="qc-diffs">
+          {order.differences.map((d) => (
+            <li key={d.column}>
+              <b>{columnName[d.column] ?? d.column}</b>
+              <InlineChange before={d.csvValue} after={d.matrixValue} />
+            </li>
+          ))}
+        </ul>
+      );
     return (
-      <ul className="qc-diffs">
-        {order.differences.map((d) => (
-          <li key={d.column}>
-            <b>{columnName[d.column] ?? d.column}</b>
-            <span>
-              el CSV dice <del>{d.csvValue || "(vacío)"}</del> y la matriz dice{" "}
-              <ins>{d.matrixValue}</ins>
-            </span>
-          </li>
-        ))}
-      </ul>
+      <table className="qc-diff-table">
+        <thead>
+          <tr>
+            <th scope="col">
+              <span className="qc-sr-only">Columna</span>
+            </th>
+            <th scope="col">En el CSV</th>
+            <th scope="col">En la matriz</th>
+          </tr>
+        </thead>
+        <tbody>
+          {order.differences.map((d) => (
+            <tr key={d.column}>
+              <th scope="row">{columnName[d.column] ?? d.column}</th>
+              <td>
+                <span className="qc-diff-csv">{d.csvValue || "(vacío)"}</span>
+              </td>
+              <td>
+                <span className="qc-diff-matrix">{d.matrixValue}</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
+  /** The piece's choice is the change Gemini proposed: the change itself explains it. */
+  function acceptsGemini(problem: Problem, choice: Choice | undefined) {
+    const suggestion = suggestions.get(problem.piece);
+    if (!suggestion?.hasEdits || !choice) return false;
+    if (choice.csvLine !== undefined)
+      return suggestion.csvLine === choice.csvLine;
+    return choice.mode === "csv" && suggestion.order === choice.order;
+  }
+
+  /** «Gemini» on a choice that is Gemini's proposal; its explanation on hover. */
+  function geminiTag(problem: Problem, choice: Choice) {
+    const suggestion = suggestions.get(problem.piece);
+    if (
+      !suggestion ||
+      suggestion.source !== "ai" ||
+      !acceptsGemini(problem, choice)
+    )
+      return null;
+    return (
+      <span className="qc-tag ai" title={suggestion.explanation}>
+        <Sparkles size={11} aria-hidden />
+        Gemini
+      </span>
     );
   }
 
@@ -900,11 +963,14 @@ export function MappingPanel({
         <div className="qc-done">
           <CircleCheck size={18} aria-hidden />
           <div>
-            <strong>Se va a corregir la línea {line} del CSV</strong>
-            <p>
-              Con los valores del pedido de la fila {order.row} de la matriz:
-            </p>
-            {differenceList(order)}
+            <div className="qc-done-head">
+              <strong>Línea {line} del CSV</strong>
+              <span className="qc-tag">
+                Se copia la fila {order.row} de la matriz
+              </span>
+              {geminiTag(problem, choice)}
+            </div>
+            {differenceList(order, "fix")}
           </div>
           <button
             type="button"
@@ -924,7 +990,7 @@ export function MappingPanel({
             ¿Para qué campañas valen como iguales?
           </h4>
           <div className="qc-suggest">
-            {differenceList(order)}
+            {differenceList(order, "compare")}
             <select
               className="qc-select"
               value={choice.scope ?? "campaign"}
@@ -986,7 +1052,7 @@ export function MappingPanel({
             <b>Fila {order.row} de la matriz</b>
             {orderFacts(problem, order)}
           </div>
-          {differenceList(order)}
+          {differenceList(order, "compare")}
           <div className="qc-suggest-actions">
             <button
               type="button"
@@ -1015,9 +1081,9 @@ export function MappingPanel({
             </button>
           </div>
           <p className="qc-mapping-note">
-            «Corregir el CSV» copia{" "}
+            «Corregir el CSV» pone en la línea {line}{" "}
             {order.differences.length === 1 ? "el valor" : "los valores"} de la
-            matriz en la línea {line}. «Son lo mismo» deja el CSV como está.
+            matriz. «Son lo mismo» deja el CSV como está.
           </p>
         </div>
         {candidates.length > 1 &&
@@ -1078,10 +1144,13 @@ export function MappingPanel({
       matrix_missing: `Su fila del CSV (línea ${line}) no coincide con ningún pedido de la matriz.`,
       matrix_ambiguous: `Su fila del CSV (línea ${line}) coincide con más de un pedido de la matriz.`,
     };
-    // The generic explanation of code repeats what the panel already says: only Gemini's is shown.
+    // The generic explanation of code repeats what the panel already says: only Gemini's is
+    // shown, and not when its proposal is the choice: the change itself shows it.
     const showGeminiNote =
       suggestion &&
-      (suggestion.source === "ai" || suggestion.failed || suggestion.rejected);
+      (suggestion.failed ||
+        suggestion.rejected ||
+        (suggestion.source === "ai" && !acceptsGemini(problem, choice)));
     return (
       <article className="qc-detail" key={problem.piece}>
         <header className="qc-detail-head">
@@ -1220,8 +1289,11 @@ export function MappingPanel({
               <li key={`${edit.csvLine}:${edit.column}`}>
                 <div className="qc-change-head">
                   <b>Línea {edit.csvLine}</b>
-                  <span>{edit.column}</span>
-                  <em className={`qc-tag ${edit.origin === "ai" ? "ai" : ""}`}>
+                  <span>{columnName[edit.column] ?? edit.column}</span>
+                  <em
+                    className={`qc-tag ${edit.origin === "ai" ? "ai" : ""}`}
+                    title={edit.origin === "ai" ? edit.reason : undefined}
+                  >
                     {edit.origin === "ai" ? "Gemini" : "Elegido a mano"}
                   </em>
                   <button
@@ -1234,21 +1306,11 @@ export function MappingPanel({
                     Ver pieza
                   </button>
                 </div>
-                <dl className="qc-change-values">
-                  <dt>Antes</dt>
-                  <dd>
-                    <del>
-                      {edit.from ? <Name text={edit.from} /> : "(vacío)"}
-                    </del>
-                  </dd>
-                  <dt>Después</dt>
-                  <dd>
-                    <ins>
-                      <Name text={edit.to} />
-                    </ins>
-                  </dd>
-                </dl>
-                <p className="qc-change-reason">{edit.reason}</p>
+                <ValueChange
+                  before={edit.from}
+                  after={edit.to}
+                  mono={edit.column === "ID_PIEZA"}
+                />
               </li>
             ))}
           </ol>

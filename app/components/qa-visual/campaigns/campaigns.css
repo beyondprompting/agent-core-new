@@ -1265,7 +1265,6 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
 .qa-campaigns .qc-detail-name,
 .qa-campaigns .qc-option-id,
 .qa-campaigns .qc-rows code,
-.qa-campaigns .qc-change-values dd,
 .qa-campaigns .qc-detail-result code,
 .qa-campaigns .qc-compare tbody th {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1784,16 +1783,6 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
 .qa-campaigns .qc-diffs b::after {
   content: ":";
 }
-.qa-campaigns .qc-diffs del {
-  color: var(--qc-danger);
-  text-decoration: none;
-  font-weight: 600;
-}
-.qa-campaigns .qc-diffs ins {
-  color: var(--qc-success);
-  text-decoration: none;
-  font-weight: 600;
-}
 .qa-campaigns .qc-done {
   display: flex;
   align-items: flex-start;
@@ -1825,6 +1814,165 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
 .qa-campaigns .qc-done.muted {
   background: var(--qc-background);
   color: var(--qc-muted);
+}
+.qa-campaigns .qc-done-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.qa-campaigns .qc-done .qc-tag {
+  background: color-mix(in srgb, var(--qc-surface) 75%, transparent);
+}
+.qa-campaigns .qc-done .qc-tag.ai {
+  background: var(--qc-primary-soft);
+}
+
+/* Before and after of a CSV cell: removed in red, added in green. */
+.qa-campaigns .qc-vchange {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qa-campaigns .qc-vchange-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--qc-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.qa-campaigns .qc-vchange-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.qa-campaigns .qc-vchange-chip {
+  padding: 1px 7px;
+  border-radius: 6px;
+  font:
+    600 11.5px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.qa-campaigns .qc-vchange-chip.added {
+  background: var(--qc-success-bg);
+  color: var(--qc-success);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--qc-success) 30%, transparent);
+}
+.qa-campaigns .qc-vchange-chip.removed {
+  background: var(--qc-danger-bg);
+  color: var(--qc-danger);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--qc-danger) 30%, transparent);
+}
+.qa-campaigns .qc-vchange-values {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--qc-line);
+  border-radius: 9px;
+  background: var(--qc-surface);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.qa-campaigns .qc-vchange-values dt {
+  color: var(--qc-subtle);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.9;
+}
+.qa-campaigns .qc-vchange-values dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--qc-text);
+  overflow-wrap: anywhere;
+}
+.qa-campaigns .qc-vchange-values.mono dd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.qa-campaigns .qc-vchange-values dd em {
+  color: var(--qc-subtle);
+}
+.qa-campaigns .qc-vchange-values del,
+.qa-campaigns .qc-inline-change del {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: var(--qc-danger-bg);
+  color: var(--qc-danger);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.qa-campaigns .qc-vchange-values ins,
+.qa-campaigns .qc-inline-change ins {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: var(--qc-success-bg);
+  color: var(--qc-success);
+  font-weight: 650;
+  text-decoration: none;
+}
+.qa-campaigns .qc-inline-change {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.qa-campaigns .qc-inline-change > span {
+  color: var(--qc-subtle);
+}
+
+/* What the CSV and the matrix say, side by side. */
+.qa-campaigns .qc-diff-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--qc-line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--qc-surface);
+  font-size: 12.5px;
+}
+.qa-campaigns .qc-diff-table th,
+.qa-campaigns .qc-diff-table td {
+  padding: 7px 12px;
+  text-align: left;
+  border-top: 1px solid var(--qc-line);
+}
+.qa-campaigns .qc-diff-table thead th {
+  border-top: 0;
+  background: var(--qc-background);
+  color: var(--qc-subtle);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.qa-campaigns .qc-diff-table tbody th {
+  width: 26%;
+  font-weight: 650;
+}
+.qa-campaigns .qc-diff-csv,
+.qa-campaigns .qc-diff-matrix {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+.qa-campaigns .qc-diff-csv {
+  background: var(--qc-warning-bg);
+  color: var(--qc-warning);
+}
+.qa-campaigns .qc-diff-matrix {
+  background: var(--qc-success-bg);
+  color: var(--qc-success);
 }
 .qa-campaigns .qc-more {
   display: flex;
@@ -1937,35 +2085,6 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
 }
 .qa-campaigns .qc-change-head .qc-link-button {
   margin: 0 0 0 auto;
-}
-.qa-campaigns .qc-change-values {
-  display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
-  gap: 3px 10px;
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-.qa-campaigns .qc-change-values dt {
-  color: var(--qc-subtle);
-  font-weight: 600;
-}
-.qa-campaigns .qc-change-values dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.qa-campaigns .qc-change-values del {
-  color: var(--qc-danger);
-}
-.qa-campaigns .qc-change-values ins {
-  color: var(--qc-success);
-  text-decoration: none;
-  font-weight: 600;
-}
-.qa-campaigns .qc-change-reason {
-  color: var(--qc-muted);
-  font-size: 11.5px;
-  line-height: 1.45;
 }
 .qa-campaigns .qc-verify {
   display: flex;
