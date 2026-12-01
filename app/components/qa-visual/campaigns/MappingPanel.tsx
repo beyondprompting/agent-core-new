@@ -2000,8 +2000,6 @@ export function MappingPanel({
       </header>
       {!complete && (
         <p className="qc-mapping-note">
-          Gemini propone sin cambiar nada. Solo se modifica el CSV, nunca la
-          matriz del cliente. Lo que elegís se guarda solo.
           {reviewing &&
             " Podés cerrar esta ventana mientras Gemini revisa las piezas."}
         </p>
