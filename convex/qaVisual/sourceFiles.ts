@@ -24,6 +24,28 @@ export const find = internalQuery({
       )
       .unique(),
 });
+/**
+ * A stored copy of the same file with the same content (Drive md5) under another Drive
+ * version: Drive changes the version for permissions, a rename or a move too.
+ */
+export const findContent = internalQuery({
+  args: {
+    campaignId: v.id("qaVisualCampaigns"),
+    driveFileId: v.string(),
+    md5: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("qaVisualSourceFiles")
+      .withIndex("by_campaign_drive", (q) =>
+        q.eq("campaignId", args.campaignId).eq("driveFileId", args.driveFileId),
+      )
+      .order("desc")
+      .take(50);
+    return rows.find((row) => row.md5 === args.md5) ?? null;
+  },
+});
+
 export const save = internalMutation({
   args: {
     importId: v.id("qaVisualImports"),

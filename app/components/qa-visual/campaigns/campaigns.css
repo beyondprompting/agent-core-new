@@ -1498,6 +1498,10 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
   font-size: 12px;
   font-weight: 650;
 }
+.qa-campaigns .qc-neon .qc-outdated-tag {
+  margin-left: 6px;
+  vertical-align: 1px;
+}
 .qa-campaigns .qc-neon.code strong {
   color: var(--qc-muted);
 }

@@ -7,6 +7,7 @@ import {
   type DriveFile,
 } from "./driveClient";
 import {
+  contentHash,
   driveSources,
   encodeCsv,
   readFolderState,
@@ -25,7 +26,12 @@ import {
   type Equivalence,
   type MappingProblem,
 } from "./model/mapping";
-import { offeredRows, reviewInputKey } from "./model/mappingReview";
+import {
+  offeredRows,
+  reviewDepsOf,
+  reviewInputKey,
+  type ReviewDeps,
+} from "./model/mappingReview";
 import { qaCsvFixer } from "./qaModels";
 
 /** The prompt is JSON for the model, not a Convex value: here columns may be keys again. */
@@ -92,12 +98,19 @@ export type MappingSuggestion = {
   rejected?: string;
   /** Gemini did not answer for this piece (timeout, error or too many differences). */
   failed?: boolean;
-  /** Fingerprint of what the model saw for the piece (`reviewInputKey`). */
+  /** What the model saw for the piece, row by row, and its key (`reviewInputKey`). */
+  deps: ReviewDeps;
   inputKey: string;
 };
 export type MappingReview = {
   error?: string;
-  csv?: { id: string; name: string; version: string; canEdit: boolean };
+  csv?: {
+    id: string;
+    name: string;
+    version: string;
+    canEdit: boolean;
+    contentHash: string;
+  };
   suggestions: MappingSuggestion[];
   model?: string;
 };
@@ -107,7 +120,7 @@ type Context = {
   selection: SourceSelection;
   excluded: Set<string>;
   overrides: LinkOverride[];
-  /** Copies of the CSV and the matrix kept by Drive version; without it, Drive is read. */
+  /** Copies of the CSV and the matrix kept by content; without it, Drive is read. */
   sources?: SourceCache;
 };
 
@@ -147,21 +160,10 @@ function codeExplanation(problem: MappingProblem) {
 export async function reviewMapping(
   context: Context,
   pieces?: string[],
-  expectedCsv?: { id: string; version: string },
 ): Promise<MappingReview> {
   const loaded = await load(context);
   if ("error" in loaded) return { error: loaded.error, suggestions: [] };
   const { sources } = loaded;
-  if (
-    expectedCsv &&
-    (sources.csv.id !== expectedCsv.id ||
-      sources.csv.version !== expectedCsv.version)
-  )
-    return {
-      error:
-        "El CSV cambió en Drive. Actualizá las fuentes para revisar la versión actual.",
-      suggestions: [],
-    };
   const { text, images, matrix } = sources;
   const verify = (edits: EditRef[]) =>
     verifyCsvEdits({
@@ -184,6 +186,7 @@ export async function reviewMapping(
     name: sources.csv.name,
     version: sources.csv.version!,
     canEdit: Boolean(sources.csv.capabilities?.canEdit),
+    contentHash: contentHash(sources.csvBytes),
   };
   const only = pieces && new Set(pieces);
   const problems = only
@@ -201,8 +204,11 @@ export async function reviewMapping(
   const offered = new Map(
     rowProblems.map((p) => [p.piece, offeredRows(p, report.freeRows)]),
   );
-  const inputKey = (problem: MappingProblem) =>
-    reviewInputKey(problem, report.freeRows);
+  // Each answer records what it depends on: it stays valid while those rows do not change.
+  const seen = (problem: MappingProblem) => {
+    const deps = reviewDepsOf(problem, report.freeRows);
+    return { deps, inputKey: reviewInputKey(deps) };
+  };
 
   let output: z.infer<typeof reviewSchema> | undefined;
   let notice: string | undefined;
@@ -277,7 +283,7 @@ export async function reviewMapping(
       edits: [],
       equivalences: [],
       warnings: [],
-      inputKey: inputKey(problem),
+      ...seen(problem),
       ...(notice ? { failed: true } : {}),
     };
     const row =
@@ -323,7 +329,7 @@ export async function reviewMapping(
       edits: [],
       equivalences: [],
       warnings: [],
-      inputKey: inputKey(problem),
+      ...seen(problem),
       ...(notice ? { failed: true } : {}),
     };
     if (answer?.order && !candidate)
@@ -375,7 +381,7 @@ export async function reviewMapping(
 /** Verification of the changes chosen in the panel, before authorizing them. */
 export async function checkCsvFix(
   context: Context,
-  csvVersion: string,
+  csvHash: string,
   edits: EditRef[],
 ): Promise<{
   error?: string;
@@ -385,7 +391,7 @@ export async function checkCsvFix(
 }> {
   const loaded = await load(context);
   if ("error" in loaded) return { error: loaded.error };
-  if (loaded.sources.csv.version !== csvVersion)
+  if (contentHash(loaded.sources.csvBytes) !== csvHash)
     return {
       error: "El CSV cambió en Drive. Actualizá la revisión del mapeo.",
     };
@@ -438,14 +444,16 @@ export type CsvFixResult = {
  */
 export async function applyCsvFix(
   context: Context,
-  csvVersion: string,
+  csvHash: string,
   edits: EditRef[],
 ): Promise<CsvFixResult & { csv?: DriveFile; previousVersion?: string }> {
   if (!edits.length) return { error: "No hay cambios para aplicar." };
   const loaded = await load(context);
   if ("error" in loaded) return { error: loaded.error };
   const { sources } = loaded;
-  if (sources.csv.version !== csvVersion)
+  // The content, not the Drive version: Drive also changes it for permissions or a rename.
+  const csvVersion = sources.csv.version;
+  if (contentHash(sources.csvBytes) !== csvHash || !csvVersion)
     return {
       error:
         "El CSV cambió en Drive desde la propuesta. Volvé a revisar el mapeo.",
@@ -472,6 +480,7 @@ export async function applyCsvFix(
     return { error: "El CSV corregido supera el tamaño admitido (2 MiB)." };
   const download = { name: sources.csv.name, content: verified.text };
   try {
+    // Refused if the file changes between this read and the write.
     const written = await updateDriveFileContent(sources.csv, next, csvVersion);
     // The new version is known: the next check does not download it.
     await (context.sources ?? driveSources)

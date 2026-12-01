@@ -922,9 +922,22 @@ export async function readMappingSources(
   };
 }
 
+/**
+ * Hash of the content of the CSV. The panel sends back the one it showed and a change is
+ * refused if the content changed; the Drive version is not used because Drive also changes
+ * it for permissions, a rename or a move.
+ */
+export const contentHash = (bytes: Buffer) =>
+  createHash("sha256").update(bytes).digest("hex");
+
 export type FolderMapping =
   | ({ status: "ready" } & MappingReport & {
-        csv: { name: string; canEdit: boolean; version: string };
+        csv: {
+          name: string;
+          canEdit: boolean;
+          version: string;
+          contentHash: string;
+        };
       })
   | { status: "error"; error: string };
 
@@ -953,6 +966,7 @@ export async function folderMapping(
         name: sources.csv.name,
         canEdit: Boolean(sources.csv.capabilities?.canEdit),
         version: sources.csv.version ?? "",
+        contentHash: contentHash(sources.csvBytes),
       },
     };
   } catch (error) {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import JSZip from "jszip";
 import type { DriveFile } from "../convex/qaVisual/driveClient";
@@ -48,7 +48,13 @@ import {
 } from "../convex/qaVisual/model/productionCsv";
 import { buildRequirements } from "../convex/qaVisual/model/requirements";
 import { pieceKey } from "../convex/qaVisual/model/normalize";
-import { reviewInputKey } from "../convex/qaVisual/model/mappingReview";
+import {
+  checkAnswer,
+  orderHash,
+  placeChoice,
+  reviewDepsOf,
+  rowHash,
+} from "../convex/qaVisual/model/mappingReview";
 
 // A matrix in the newer template: the date of each order has its own column (FECHA, O) and the
 // same order is repeated once per date.
@@ -742,6 +748,7 @@ test("the folder check reports the mapping before the campaign is registered", a
     name: "PEDIDO_CONVERTED.csv",
     canEdit: true,
     version: "1",
+    contentHash: createHash("sha256").update(csv).digest("hex"),
   });
 });
 
@@ -812,15 +819,27 @@ test("Gemini explains and proposes, code verifies and only the CSV is written", 
     ],
   );
   assert.equal(d.calls.writes.length, 0, "a review never writes");
-  const checked = await checkCsvFix(context(), first.csv!.version, rowEdits);
+  const checked = await checkCsvFix(
+    context(),
+    first.csv!.contentHash,
+    rowEdits,
+  );
   assert.equal(checked.errors, undefined);
   assert.equal(checked.next?.length, 4, "the matrix is the next step");
   assertConvexKeys(first, "review");
   assertConvexKeys(checked, "check");
-  const applied = await applyCsvFix(context(), first.csv!.version, rowEdits);
+  // Drive changes the version without changing the content (permissions, a rename): the
+  // changes still apply, because what is compared is the content.
+  d.state.version++;
+  const applied = await applyCsvFix(
+    context(),
+    first.csv!.contentHash,
+    rowEdits,
+  );
   assert.equal(applied.error, undefined);
   assert.equal(applied.applied, 4);
-  assert.equal(d.state.version, 2);
+  assert.equal(applied.previousVersion, "2");
+  assert.equal(d.state.version, 3);
 
   // Step 2: the rows do not say what the matrix says.
   const second = await reviewMapping(context());
@@ -866,13 +885,17 @@ test("Gemini explains and proposes, code verifies and only the CSV is written", 
   );
 
   // A tampered change is refused before writing.
-  const tampered = await applyCsvFix(context(), second.csv!.version, [
+  const tampered = await applyCsvFix(context(), second.csv!.contentHash, [
     { ...formatEdits[0], to: "Inventado" },
   ]);
   assert.match(tampered.error!, /no pasaron la verificación/);
-  assert.equal(d.state.version, 2);
+  assert.equal(d.state.version, 3);
 
-  const done = await applyCsvFix(context(), second.csv!.version, formatEdits);
+  const done = await applyCsvFix(
+    context(),
+    second.csv!.contentHash,
+    formatEdits,
+  );
   assert.equal(done.error, undefined);
   assert.equal(d.calls.writes.length, 2);
   const written = d.state.csv.toString("utf8");
@@ -890,8 +913,8 @@ test("Gemini explains and proposes, code verifies and only the CSV is written", 
     [["logo_96.png"]],
   );
 
-  // The proposal was made for a previous version of the CSV.
-  const stale = await applyCsvFix(context(), "1", rowEdits);
+  // The proposal was made for a previous content of the CSV.
+  const stale = await applyCsvFix(context(), first.csv!.contentHash, rowEdits);
   assert.match(stale.error!, /cambió en Drive/);
 });
 
@@ -1045,7 +1068,6 @@ test("a scheduled mapping review reaches Gemini and saves its proposal without a
   const scope = {
     campaignId,
     selection: { csvFileId: "csv" },
-    csvVersion: "1",
   };
   await user.mutation(api.qaVisual.mappingReviews.start, {
     ...scope,
@@ -1060,18 +1082,26 @@ test("a scheduled mapping review reaches Gemini and saves its proposal without a
     campaignId,
   });
   assert.equal(answers[0].csvLine, 3);
-  assert.ok(answers[0].inputKey);
+  assert.ok(answers[0].inputKey && answers[0].deps);
   assert.equal(d.calls.model.length, 1);
   assert.equal(d.calls.writes.length, 0);
-  const newer = { ...scope, csvVersion: "2" };
-  await user.mutation(api.qaVisual.mappingReviews.start, {
-    ...newer,
-    pieces: [images[1].name],
+  // Drive changes the version of the CSV without changing its content: the run and the
+  // answer still apply, with nothing to review again.
+  d.state.version += 5;
+  assert.equal(
+    (await user.query(api.qaVisual.mappingReviews.current, scope))?.done,
+    1,
+  );
+  const report = mappingReport({
+    images,
+    csvText: d.state.csv.toString("utf8"),
+    matrix,
   });
-  await finishBatch();
-  const stale = await user.query(api.qaVisual.mappingReviews.current, newer);
-  assert.match(stale!.failed[0].error, /CSV cambió/);
-  assert.equal(d.calls.model.length, 1);
+  const problem = report.problems.find((p) => p.piece === images[1].name)!;
+  assert.deepEqual(checkAnswer(answers[0], problem, report.freeRows), {
+    current: true,
+    csvLine: 3,
+  });
 });
 
 test("the team chooses the row of a repeated ID: the other rows lose the ID and keep their data", () => {
@@ -1141,24 +1171,215 @@ test("the team chooses the row of a repeated ID: the other rows lose the ID and 
   assert.ok(!other.ok && /no es una fila/.test(other.errors[0]));
 });
 
-test("a saved answer of Gemini applies while the data it saw for the piece is the same", () => {
-  const keyOf = (text: string, piece: string) => {
-    const report = mappingReport({ images, csvText: text, matrix });
-    const problem = report.problems.find((p) => p.piece === piece)!;
-    return reviewInputKey(problem, report.freeRows);
-  };
-  const piece = images[1].name;
-  const key = keyOf(csv, piece);
-  assert.equal(keyOf(csv, piece), key);
-  // A row offered to the piece changes (its date is filled in): the answer expires.
-  assert.notEqual(
-    keyOf(csv.replace("FECHAS_MIERCOLES25.ai", "FECHAS_JUEVES26.ai"), piece),
-    key,
+/** A CSV of 70 free rows and one piece without a row for each, as in a real campaign. */
+function campaignRows(count = 70) {
+  const rows = Array.from({ length: count }, (_, i) => {
+    const id = `OFFLINE_45_PIEZA_${i + 1}_1080X1080`;
+    return {
+      csvLine: i + 2,
+      id,
+      values: [
+        { column: "ID_PIEZA", value: id },
+        { column: "FORMATO_TIPO", value: "Post" },
+        { column: "ANCHO_PX", value: "1080" },
+        { column: "ALTO_PX", value: "1080" },
+        { column: "OFERTA", value: `${i + 1},99` },
+      ],
+    };
+  });
+  const problems = rows.map((row) => ({
+    piece: `${row.id}_HOY.png`,
+    status: "csv_missing" as const,
+    width: 1080,
+    height: 1080,
+  }));
+  return { rows, problems };
+}
+type FreeRows = ReturnType<typeof campaignRows>["rows"];
+/** The answers Gemini gave: each piece took its own row, what the server saves. */
+type Saved = {
+  problem: ReturnType<typeof campaignRows>["problems"][number];
+  answer: { csvLine?: number; deps: ReturnType<typeof reviewDepsOf> };
+};
+function answered(
+  rows: FreeRows,
+  problems: ReturnType<typeof campaignRows>["problems"],
+): Saved[] {
+  return problems.map((problem, i) => ({
+    problem,
+    answer: { csvLine: rows[i].csvLine, deps: reviewDepsOf(problem, rows) },
+  }));
+}
+const states = (saved: Saved[], rows: FreeRows) =>
+  saved.map(({ problem, answer }) => checkAnswer(answer, problem, rows));
+const outdatedPieces = (saved: Saved[], rows: FreeRows) =>
+  states(saved, rows).flatMap((state, i) =>
+    state.current ? [] : [saved[i].problem.piece],
   );
-  // Another piece gets its row: the rows offered to this one change too.
-  const linked = applyCsvEdits(csv, [idEdits[2]], images, matrix);
-  assert.ok(linked.ok);
-  assert.notEqual(keyOf(linked.ok ? linked.text : "", piece), key);
-  // A different piece has a different key with the same rows.
-  assert.notEqual(keyOf(csv, images[0].name), key);
+const withValue = (row: FreeRows[number], column: string, value: string) => ({
+  ...row,
+  values: row.values.map((v) => (v.column === column ? { ...v, value } : v)),
+});
+
+test("each answer of Gemini depends only on its rows: the other 69 survive any change", () => {
+  const { rows, problems } = campaignRows();
+  const saved = answered(rows, problems);
+  // 1. Drive changes the version, the content is the same: the 70 answers apply.
+  assert.deepEqual(outdatedPieces(saved, rows), []);
+  assert.ok(saved[69].answer.deps.floor, "more free rows than offered");
+
+  // 2. A row that does not look like any piece changes or appears: nothing expires.
+  const logo = {
+    csvLine: 72,
+    id: "LOGO_96",
+    values: [{ column: "ID_PIEZA", value: "LOGO_96" }],
+  };
+  assert.deepEqual(outdatedPieces(saved, [...rows, logo]), []);
+  assert.deepEqual(
+    outdatedPieces(saved, [...rows, withValue(logo, "ID_PIEZA", "LOGO_96_V2")]),
+    [],
+  );
+
+  // 3. The row chosen for one piece changes: only that answer is outdated.
+  const edited = rows.map((row, i) =>
+    i === 49 ? withValue(row, "OFERTA", "0,99") : row,
+  );
+  assert.deepEqual(outdatedPieces(saved, edited), [problems[49].piece]);
+  const reason = states(saved, edited)[49];
+  assert.ok(!reason.current && /línea 51/.test(reason.reason));
+
+  // A new row that looks like one piece more than what it was offered: only that piece.
+  const closer = {
+    csvLine: 72,
+    id: "OFFLINE_45_PIEZA_5_1080X1080_V2",
+    values: [{ column: "ID_PIEZA", value: "OFFLINE_45_PIEZA_5_1080X1080_V2" }],
+  };
+  assert.deepEqual(outdatedPieces(saved, [...rows, closer]), [
+    problems[4].piece,
+  ]);
+
+  // 4. A row is inserted at the top: every chosen row is found on its new line.
+  const shifted = [
+    { ...logo, csvLine: 2 },
+    ...rows.map((row) => ({ ...row, csvLine: row.csvLine + 1 })),
+  ];
+  const moved = states(saved, shifted);
+  assert.ok(moved.every((state) => state.current));
+  assert.deepEqual(
+    moved.map((state) => (state.current ? state.csvLine : 0)),
+    rows.map((row) => row.csvLine + 1),
+  );
+
+  // 5. A new image in the folder: one more piece to review, the others stay.
+  assert.deepEqual(outdatedPieces(saved, rows), []);
+
+  // 6. Changes applied from the panel: three pieces take their rows (no longer free).
+  const left = rows.filter((_, i) => i > 2);
+  assert.deepEqual(outdatedPieces(saved.slice(3), left), []);
+
+  // «None of these rows»: kept while no unseen row would have been offered.
+  const none = {
+    problem: problems[0],
+    answer: { deps: reviewDepsOf(problems[0], rows) },
+  };
+  assert.deepEqual(outdatedPieces([none], edited), []);
+  assert.deepEqual(outdatedPieces([none], left), []);
+  assert.deepEqual(
+    outdatedPieces(
+      [none],
+      [
+        ...rows,
+        {
+          ...closer,
+          id: "OFFLINE_45_PIEZA_1_1080X1080_V2",
+          values: [
+            {
+              column: "ID_PIEZA",
+              value: "OFFLINE_45_PIEZA_1_1080X1080_V2",
+            },
+          ],
+        },
+      ],
+    ),
+    [problems[0].piece],
+  );
+  // An answer saved before the answers recorded their rows is shown as outdated.
+  assert.equal(checkAnswer({ csvLine: 2 }, problems[0], rows).current, false);
+});
+
+test("a choice follows its row when lines move and is stale when the row changes", () => {
+  const { rows, problems } = campaignRows(10);
+  const choice = { csvLine: 5, rowHash: rowHash(rows[3].values) };
+  assert.deepEqual(placeChoice(choice, problems[3], rows), {
+    status: "ok",
+    csvLine: 5,
+  });
+  const shifted = rows.map((row) => ({ ...row, csvLine: row.csvLine + 1 }));
+  assert.deepEqual(placeChoice(choice, problems[3], shifted), {
+    status: "ok",
+    csvLine: 6,
+  });
+  const edited = rows.map((row, i) =>
+    i === 3 ? withValue(row, "OFERTA", "0,99") : row,
+  );
+  const stale = placeChoice(choice, problems[3], edited);
+  assert.equal(stale.status, "stale");
+  // Two rows with the same content: the line decides; if it changed, nobody guesses.
+  const twin = { ...rows[3], csvLine: 20 };
+  assert.deepEqual(placeChoice(choice, problems[3], [...rows, twin]), {
+    status: "ok",
+    csvLine: 5,
+  });
+  assert.equal(
+    placeChoice(choice, problems[3], [...shifted, { ...twin, csvLine: 30 }])
+      .status,
+    "stale",
+  );
+  // The piece was solved another way (it found its order): the choice is gone.
+  assert.equal(
+    placeChoice(choice, { ...problems[3], status: "matrix_missing" }, rows)
+      .status,
+    "gone",
+  );
+});
+
+test("an answer about orders depends on the piece's CSV row and on its candidate orders", () => {
+  const report = mappingReport({ images, csvText: withIds(), matrix });
+  const problem = report.problems.find((p) => p.status === "matrix_missing")!;
+  assert.ok(problem.candidates?.length);
+  const order = problem.candidates![0];
+  const answer = {
+    order: order.row,
+    deps: reviewDepsOf(problem, report.freeRows),
+  };
+  assert.deepEqual(checkAnswer(answer, problem, report.freeRows), {
+    current: true,
+  });
+  // Another CSV row changes: the answer stays.
+  assert.ok(
+    checkAnswer(answer, problem, [
+      ...report.freeRows,
+      {
+        csvLine: 99,
+        id: "OTRA",
+        values: [{ column: "ID_PIEZA", value: "OTRA" }],
+      },
+    ]).current,
+  );
+  // Its own row changes: outdated.
+  const changed = {
+    ...problem,
+    csv: problem.csv!.map((v, i) =>
+      i === problem.csv!.length - 1 ? { ...v, value: `${v.value} (2)` } : v,
+    ),
+  };
+  assert.equal(checkAnswer(answer, changed, report.freeRows).current, false);
+  // A choice of that order follows the hash of the order and its differences.
+  const chosen = { order: order.row, orderHash: orderHash(order) };
+  assert.equal(placeChoice(chosen, problem, report.freeRows).status, "ok");
+  const differs = {
+    ...problem,
+    candidates: [{ ...order, differences: [] }],
+  };
+  assert.equal(placeChoice(chosen, differs, report.freeRows).status, "stale");
 });

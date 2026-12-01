@@ -434,7 +434,6 @@ export const reviewBatch = internalAction({
         sources: campaignSources(ctx, input.campaignId),
       },
       input.pieces,
-      { id: input.selection.csvFileId!, version: input.csvVersion },
     );
     const error =
       result.error || result.suggestions.find((s) => s.failed)?.explanation;
@@ -451,6 +450,7 @@ export const reviewBatch = internalAction({
           rejected,
           edits,
           inputKey,
+          deps,
         }) => ({
           piece,
           source,
@@ -460,6 +460,7 @@ export const reviewBatch = internalAction({
           rejected,
           hasEdits: edits.length > 0,
           inputKey,
+          deps,
         }),
       ),
     };
@@ -468,10 +469,10 @@ export const reviewBatch = internalAction({
 
 /** Verifies the changes chosen in the panel before the user authorizes them. */
 export const checkCsvFix = action({
-  args: { ...where, csvVersion: v.string(), edits: v.array(csvEdit) },
+  args: { ...where, csvHash: v.string(), edits: v.array(csvEdit) },
   handler: async (
     ctx,
-    { folderUrl: url, campaignId, csvVersion, edits, ...chosen },
+    { folderUrl: url, campaignId, csvHash, edits, ...chosen },
   ): Promise<{
     error?: string;
     errors?: string[];
@@ -482,11 +483,7 @@ export const checkCsvFix = action({
     const target = await mappingTarget(ctx, url, campaignId);
     if ("error" in target) return { error: target.error };
     try {
-      return await checkFix(
-        { ...target, selection: chosen },
-        csvVersion,
-        edits,
-      );
+      return await checkFix({ ...target, selection: chosen }, csvHash, edits);
     } catch (error) {
       console.error("QA Visual: no se pudo verificar el CSV", error);
       return { error: connectionError };
@@ -498,24 +495,21 @@ export const checkCsvFix = action({
 export const applyCsvFix = action({
   args: {
     ...where,
-    csvVersion: v.string(),
+    /** `contentHash` of the CSV the panel showed. */
+    csvHash: v.string(),
     edits: v.array(csvEdit),
     model: v.optional(v.string()),
   },
   handler: async (
     ctx,
-    { folderUrl: url, campaignId, csvVersion, edits, model, ...chosen },
+    { folderUrl: url, campaignId, csvHash, edits, model, ...chosen },
   ): Promise<CsvFixResult & { inspection?: FolderInspection }> => {
     if (edits.length > 1000) return { error: "Demasiados cambios." };
     const target = await mappingTarget(ctx, url, campaignId);
     if ("error" in target) return { error: target.error };
     let result: Awaited<ReturnType<typeof applyFix>>;
     try {
-      result = await applyFix(
-        { ...target, selection: chosen },
-        csvVersion,
-        edits,
-      );
+      result = await applyFix({ ...target, selection: chosen }, csvHash, edits);
     } catch (error) {
       console.error("QA Visual: no se pudo corregir el CSV", error);
       return {
