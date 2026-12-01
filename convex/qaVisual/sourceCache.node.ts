@@ -41,9 +41,11 @@ async function parse(kind: Kind, file: DriveFile, bytes: Buffer) {
 }
 
 /**
- * The CSV and the matrix of a campaign (or a draft), read once per Drive version (§5.5).
- * Each version is kept in `qaVisualSourceFiles` with its bytes and its parsed form; the
- * listing of the folder still comes from Drive, so a file changed in Drive is noticed. Without
+ * The CSV and the matrix of a campaign (or a draft), read once per content (§5.5). Each
+ * version is kept in `qaVisualSourceFiles` with its bytes and its parsed form; a new Drive
+ * version with the same content (Drive md5) reuses the stored copy, because Drive also changes
+ * the version for permissions, a rename or a move. The listing of the folder still comes from
+ * Drive, so a file changed in Drive is noticed. Without
  * a campaign yet (the first check of a new folder), what is read waits in memory and is saved
  * by `attach` when the draft is created.
  */
@@ -53,7 +55,9 @@ export function campaignSources(
 ) {
   let target = campaignId;
   const memory = new Map<string, Promise<Entry>>();
-  const keyOf = (file: DriveFile) => `${file.id}:${file.version}`;
+  // The same content is the same entry, whatever its Drive version.
+  const keyOf = (file: DriveFile) =>
+    `${file.id}:${file.md5Checksum ? `md5:${file.md5Checksum}` : file.version}`;
 
   async function save(entry: Entry) {
     if (!target || entry.saved || !entry.file.version) return;
@@ -94,13 +98,24 @@ export function campaignSources(
 
   async function read(kind: Kind, file: DriveFile): Promise<Entry> {
     if (target && file.version) {
-      const known = await ctx
+      const byVersion = await ctx
         .runQuery(internal.qaVisual.sourceFiles.find, {
           campaignId: target,
           driveFileId: file.id,
           driveVersion: file.version,
         })
         .catch(() => null);
+      const known =
+        byVersion ??
+        (file.md5Checksum
+          ? await ctx
+              .runQuery(internal.qaVisual.sourceFiles.findContent, {
+                campaignId: target,
+                driveFileId: file.id,
+                md5: file.md5Checksum,
+              })
+              .catch(() => null)
+          : null);
       const stored =
         known && (await ctx.storage.get(known.storageId).catch(() => null));
       if (known && stored) {

@@ -20,15 +20,17 @@ import {
 
 const PARALLEL_BATCHES = 3;
 const MAX_PIECES = 1000;
+/**
+ * A run belongs to the sources of the campaign, not to a Drive version of the CSV: each answer
+ * records the rows it depends on (`deps`), so it stays valid while those rows do not change.
+ */
 const scope = {
   campaignId: v.id("qaVisualCampaigns"),
   selection: mappingSources,
-  csvVersion: v.string(),
 };
 type Scope = {
   campaignId: Id<"qaVisualCampaigns">;
   selection: Infer<typeof mappingSources>;
-  csvVersion: string;
 };
 type RunId = Id<"qaVisualMappingReviews">;
 type Batch = Doc<"qaVisualMappingBatches">;
@@ -38,9 +40,9 @@ export type BatchResult = {
   error?: string;
 };
 
-function sourceKey({ selection: s, csvVersion }: Scope) {
+function sourceKey({ selection: s }: Scope) {
   return JSON.stringify([
-    csvVersion,
+    "sources",
     s.csvFileId,
     s.excelFileId,
     s.deploymentFolderId,
@@ -95,7 +97,7 @@ export const current = query({
 
 /**
  * The last answer of Gemini for each piece of the campaign, whatever run or CSV version it
- * came from. The panel shows an answer only while its `inputKey` matches the piece's data.
+ * came from. The panel compares its `deps` with the current rows: current or outdated.
  */
 export const proposals = query({
   args: { campaignId: v.id("qaVisualCampaigns") },
@@ -120,7 +122,8 @@ async function remember(
   model: string | undefined,
 ) {
   for (const proposal of proposals) {
-    if (proposal.source !== "ai" || !proposal.inputKey) continue;
+    if (proposal.source !== "ai" || !proposal.inputKey || !proposal.deps)
+      continue;
     const row = await ctx.db
       .query("qaVisualMappingProposals")
       .withIndex("by_campaign_piece", (q) =>
@@ -209,7 +212,6 @@ export const start = mutation({
     await requireCampaign(ctx, args.campaignId, { draft: true });
     if (
       !args.selection.csvFileId ||
-      !args.csvVersion ||
       !pieces.length ||
       pieces.length > MAX_PIECES ||
       pieces.some((p) => !p || p.length > 500)
@@ -269,7 +271,6 @@ export const batchInput = internalQuery({
       campaignId: campaign._id,
       folderId: campaign.driveFolderId,
       selection: run.selection,
-      csvVersion: run.csvVersion,
     };
   },
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { convexTest } from "convex-test";
 import { getFunctionName } from "convex/server";
@@ -452,43 +452,18 @@ test("a draft keeps what is decided about its pieces, stays out of the lists and
     1,
   );
 
-  // Choices are saved for the CSV they were made on.
-  const file = { csvFileId: "csv", csvVersion: "7" };
+  // Choices are saved for the campaign, anchored to their rows, not to a CSV version.
   await s.user.mutation(api.qaVisual.mappingChoices.save, {
     campaignId,
-    ...file,
     choices: [
-      { piece: "pieza.png", csvLine: 4 },
-      { piece: "otra.png", order: "12", mode: "csv" },
+      { piece: "pieza.png", csvLine: 4, rowHash: "r4" },
+      { piece: "otra.png", order: "12", orderHash: "o12", mode: "csv" },
     ],
   });
   assert.equal(
-    (
-      await s.user.query(api.qaVisual.mappingChoices.get, {
-        campaignId,
-        ...file,
-      })
-    ).length,
+    (await s.user.query(api.qaVisual.mappingChoices.get, { campaignId }))
+      .length,
     2,
-  );
-  // A new version of the same CSV starts from them; the panel keeps those that still fit.
-  assert.equal(
-    (
-      await s.user.query(api.qaVisual.mappingChoices.get, {
-        campaignId,
-        ...file,
-        csvVersion: "8",
-      })
-    ).length,
-    2,
-  );
-  assert.deepEqual(
-    await s.user.query(api.qaVisual.mappingChoices.get, {
-      campaignId,
-      csvFileId: "otro",
-      csvVersion: "7",
-    }),
-    [],
   );
 
   const stored = await s.t.run(async (ctx) => ({
@@ -852,7 +827,6 @@ test("mapping batches survive closing the panel, reject late callbacks, and retr
   const scope = {
     campaignId: s.campaignId,
     selection: { csvFileId: "csv" },
-    csvVersion: "1",
   };
   const reviews = api.qaVisual.mappingReviews;
   const start = { ...scope, pieces };
@@ -860,7 +834,10 @@ test("mapping batches survive closing the panel, reject late callbacks, and retr
   assert.equal(await s.user.mutation(reviews.start, start), runId);
   await assert.rejects(s.t.query(reviews.current, scope));
   assert.equal(
-    await s.user.query(reviews.current, { ...scope, csvVersion: "2" }),
+    await s.user.query(reviews.current, {
+      ...scope,
+      selection: { csvFileId: "otro" },
+    }),
     null,
   );
   const scheduled = () =>
@@ -890,6 +867,13 @@ test("mapping batches survive closing the panel, reject late callbacks, and retr
                 source: "ai",
                 hasEdits: false,
                 inputKey: `key-${piece}`,
+                deps: {
+                  version: 2,
+                  piece: piece,
+                  own: [],
+                  orders: [],
+                  offered: [],
+                },
               })),
             },
       },
@@ -943,9 +927,12 @@ test("mapping batches survive closing the panel, reject late callbacks, and retr
   // Answers are kept per piece, whatever run they came from.
   assert.equal((await answers()).length, pieces.length - 5);
 
-  // A new CSV version does not lose them: they are not tied to the version.
+  // Another CSV does not lose them either: each answer is checked against its rows.
   assert.equal(
-    await s.user.query(reviews.current, { ...scope, csvVersion: "2" }),
+    await s.user.query(reviews.current, {
+      ...scope,
+      selection: { csvFileId: "otro" },
+    }),
     null,
   );
   assert.equal((await answers()).length, pieces.length - 5);
@@ -1011,44 +998,54 @@ test("the last folder check is shown only while the campaign keeps the same sour
   );
 });
 
-test("choices made on a CSV version carry over to the next one, without dismissed answers", async () => {
+test("choices are one list per campaign: merged by piece, removed when empty", async () => {
   const s = await setup();
   const choices = api.qaVisual.mappingChoices;
   const save = (
-    csvVersion: string,
-    list: { piece: string; csvLine?: number; order?: string }[],
+    list: {
+      piece: string;
+      csvLine?: number;
+      order?: string;
+      dismissed?: string;
+    }[],
   ) =>
-    s.user.mutation(choices.save, {
+    s.user.mutation(choices.save, { campaignId: s.campaignId, choices: list });
+  const get = () => s.user.query(choices.get, { campaignId: s.campaignId });
+  // A choice saved per CSV version before (old format) is the starting point.
+  await s.t.run((ctx) =>
+    ctx.db.insert("qaVisualMappingChoices", {
       campaignId: s.campaignId,
       csvFileId: "csv",
-      csvVersion,
-      choices: list,
-      merge: true,
-    });
-  const get = (csvVersion: string, csvFileId = "csv") =>
-    s.user.query(choices.get, {
-      campaignId: s.campaignId,
-      csvFileId,
-      csvVersion,
-    });
-  await save("1", [{ piece: "a.png", csvLine: 3 }, { piece: "b.png" }]);
-  assert.deepEqual(await get("2"), [{ piece: "a.png", csvLine: 3 }]);
-  assert.deepEqual(await get("1", "otro-csv"), []);
-  await save("2", [{ piece: "c.png", order: "7" }]);
-  assert.deepEqual((await get("2")).map((c) => c.piece).sort(), [
+      csvVersion: "1",
+      choices: [{ piece: "a.png", csvLine: 3 }],
+      updatedBy: s.userId,
+    }),
+  );
+  await save([{ piece: "b.png", order: "7" }, { piece: "c.png" }]);
+  assert.deepEqual((await get()).map((c) => c.piece).sort(), [
     "a.png",
-    "c.png",
+    "b.png",
+  ]);
+  // An empty choice removes it; a dismissed automatic choice is kept.
+  await save([{ piece: "a.png" }, { piece: "d.png", dismissed: "k1" }]);
+  assert.deepEqual(await get(), [
+    { piece: "b.png", order: "7" },
+    { piece: "d.png", dismissed: "k1" },
   ]);
   const rows = await s.t.run((ctx) =>
     ctx.db.query("qaVisualMappingChoices").collect(),
   );
-  assert.deepEqual(
-    rows.map((r) => r.csvVersion),
-    ["2"],
+  assert.equal(rows.length, 1);
+  await save([{ piece: "b.png" }, { piece: "d.png" }]);
+  assert.deepEqual(await get(), []);
+  assert.equal(
+    (await s.t.run((ctx) => ctx.db.query("qaVisualMappingChoices").collect()))
+      .length,
+    0,
   );
 });
 
-test("a campaign reads each Drive version of its CSV once, and keeps the version it wrote", async (t) => {
+test("a campaign reads each content of its CSV once, and keeps the version it wrote", async (t) => {
   const s = await setup();
   const previous = process.env.QA_VISUAL_GOOGLE_SERVICE_ACCOUNT_JSON;
   process.env.QA_VISUAL_GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({
@@ -1089,6 +1086,7 @@ test("a campaign reads each Drive version of its CSV once, and keeps the version
   const file = {
     ...csv,
     size: String(Buffer.byteLength(content)),
+    md5Checksum: createHash("md5").update(content).digest("hex"),
   };
   // Before the draft exists the copy waits in memory; `attach` saves it.
   const first = campaignSources(ctx);
@@ -1104,6 +1102,14 @@ test("a campaign reads each Drive version of its CSV once, and keeps the version
   await later.rememberCsv(written, Buffer.from(content));
   assert.equal(
     (await campaignSources(ctx, s.campaignId).csvBytes(written)).toString(),
+    content,
+  );
+  assert.equal(downloads, 1);
+  // Drive changes the version for permissions or a rename: the same content is not read
+  // again.
+  const renamed = { ...file, version: "9" };
+  assert.equal(
+    (await campaignSources(ctx, s.campaignId).csvBytes(renamed)).toString(),
     content,
   );
   assert.equal(downloads, 1);

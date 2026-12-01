@@ -8,7 +8,11 @@ import {
 } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
-  reviewInputKey,
+  checkAnswer,
+  orderHash,
+  placeChoice,
+  rowHash,
+  type MappingChoice,
   type Proposal,
 } from "@/convex/qaVisual/model/mappingReview";
 import type { FunctionArgs } from "convex/server";
@@ -46,7 +50,11 @@ type Ready = Extract<Mapping, { status: "ready" }>;
 type Problem = Ready["problems"][number];
 type Candidate = NonNullable<Problem["candidates"]>[number];
 type Row = Ready["freeRows"][number];
-type Suggestion = Proposal & { failed?: boolean };
+type Suggestion = Omit<Proposal, "deps"> & {
+  failed?: boolean;
+  /** The answer no longer matches the rows it saw: shown, never chosen automatically. */
+  outdated?: string;
+};
 type Edit = FunctionArgs<
   typeof api.qaVisual.campaignRegistration.applyCsvFix
 >["edits"][number];
@@ -360,12 +368,18 @@ export function MappingPanel({
   const saveChoices = useMutation(
     api.qaVisual.mappingChoices.save,
   ).withOptimisticUpdate((store, args) => {
-    const { campaignId, csvFileId, csvVersion } = args;
-    const key = { campaignId, csvFileId, csvVersion };
+    const key = { campaignId: args.campaignId };
     const current = store.getQuery(api.qaVisual.mappingChoices.get, key);
     if (!current) return;
     const next = new Map(current.map((c) => [c.piece, c]));
-    for (const choice of args.choices) next.set(choice.piece, choice);
+    for (const choice of args.choices)
+      if (
+        choice.csvLine !== undefined ||
+        choice.order !== undefined ||
+        choice.dismissed !== undefined
+      )
+        next.set(choice.piece, choice);
+      else next.delete(choice.piece);
     store.setQuery(api.qaVisual.mappingChoices.get, key, [...next.values()]);
   });
   const [pending, setPending] = useState<
@@ -403,23 +417,20 @@ export function MappingPanel({
         ?.scrollIntoView({ block: "nearest" });
   }, [view]);
   const ready = mapping.status === "ready" ? mapping : undefined;
-  const csvFile =
-    ready && selection.csvFileId
-      ? { csvFileId: selection.csvFileId, csvVersion: ready.csv.version }
-      : undefined;
+  // Runs, answers and choices belong to the campaign and its sources, not to a Drive version
+  // of the CSV: each answer and each choice is checked against the current rows.
+  const hasCsv = Boolean(ready && selection.csvFileId);
   const review = useQuery(
     api.qaVisual.mappingReviews.current,
-    csvFile
-      ? { campaignId, selection, csvVersion: csvFile.csvVersion }
-      : "skip",
+    hasCsv ? { campaignId, selection } : "skip",
   );
   const reviewing = review?.status === "running" ? review : undefined;
   const saved = useQuery(
     api.qaVisual.mappingChoices.get,
-    csvFile ? { campaignId, ...csvFile } : "skip",
+    hasCsv ? { campaignId } : "skip",
   );
   const loadingReview =
-    Boolean(csvFile) &&
+    hasCsv &&
     (review === undefined || saved === undefined || answers === undefined);
   const busy = disabled || Boolean(pending) || loadingReview;
   const locked = busy || Boolean(reviewing);
@@ -427,45 +438,48 @@ export function MappingPanel({
   useEffect(() => {
     onBusy(mappingBusy);
   }, [mappingBusy, onBusy]);
-  // What Gemini would see now for each piece: a saved answer applies while it is the same.
-  const inputKeys = useMemo(
-    () =>
-      new Map(
-        ready?.problems.map((p) => [
-          p.piece,
-          reviewInputKey(p, ready.freeRows),
-        ]),
-      ),
-    [ready],
-  );
-  const { choices, suggestions } = useMemo(() => {
+  const { choices, suggestions, staleChoices } = useMemo(() => {
     const problems = new Map(ready?.problems.map((p) => [p.piece, p]));
-    const free = new Map(ready?.freeRows.map((r) => [r.csvLine, r]));
-    // A choice saved on another CSV version is kept only while it still fits the piece.
-    const fits = (problem: Problem, choice: Choice) => {
-      if (choice.csvLine !== undefined)
-        return problem.status === "csv_duplicate"
-          ? Boolean(problem.csvLines?.includes(choice.csvLine))
-          : problem.status === "csv_missing" && free.has(choice.csvLine);
-      if (choice.order !== undefined)
-        return Boolean(problem.candidates?.some((c) => c.row === choice.order));
-      return true;
-    };
-    // An empty manual choice records that the user dismissed the automatic choice.
+    const freeRows = ready?.freeRows ?? [];
+    const free = new Map(freeRows.map((r) => [r.csvLine, r]));
+    // The saved choices, each where its row is now; a choice whose row or order changed is
+    // stale: the piece shows why and waits for a new choice.
     const choices: Record<string, Choice> = Object.create(null);
+    const staleChoices = new Map<string, string>();
+    const dismissed = new Map<string, string>();
     const suggestions = new Map<string, Suggestion>();
     const taken = new Map<number, string>();
-    for (const { piece, ...choice } of saved ?? []) {
+    for (const { piece, dismissed: key, ...choice } of saved ?? []) {
       const problem = problems.get(piece);
-      if (!problem || !fits(problem, choice)) continue;
-      choices[piece] = choice;
-      if (choice.csvLine !== undefined) taken.set(choice.csvLine, piece);
+      if (!problem) continue;
+      if (choice.csvLine === undefined && choice.order === undefined) {
+        if (key) dismissed.set(piece, key);
+        continue;
+      }
+      const place = placeChoice(choice, problem, freeRows);
+      if (place.status === "gone") continue;
+      const line = place.status === "ok" ? place.csvLine : undefined;
+      if (place.status === "stale" || (line !== undefined && taken.has(line))) {
+        staleChoices.set(
+          piece,
+          place.status === "stale"
+            ? place.reason
+            : `La fila que elegiste ya está elegida para otra pieza. Elegila de nuevo.`,
+        );
+        continue;
+      }
+      const { rowHash: _, orderHash: __, ...rest } = choice;
+      choices[piece] = {
+        ...rest,
+        ...(line !== undefined ? { csvLine: line } : {}),
+      };
+      if (line !== undefined) taken.set(line, piece);
     }
     // Two free rows with the same data: the team chooses, not Gemini nor the panel.
     const twins = (line: number) => {
       const row = free.get(line);
       return row
-        ? ready!.freeRows.filter(
+        ? freeRows.filter(
             (r) =>
               r.csvLine !== line &&
               !taken.has(r.csvLine) &&
@@ -473,11 +487,38 @@ export function MappingPanel({
           )
         : [];
     };
-    for (const { inputKey, model: _, ...proposal } of answers ?? []) {
-      const problem = problems.get(proposal.piece);
-      if (!problem || inputKeys.get(proposal.piece) !== inputKey) continue;
+    // Gemini's answers, each compared with the rows it saw: current or outdated.
+    for (const { model: _, deps, ...answer } of answers ?? []) {
+      const problem = problems.get(answer.piece);
+      if (!problem) continue;
+      const state = checkAnswer(
+        { deps, csvLine: answer.csvLine, order: answer.order },
+        problem,
+        freeRows,
+      );
+      if (!state.current) {
+        suggestions.set(answer.piece, {
+          ...answer,
+          csvLine: undefined,
+          order: undefined,
+          rejected: undefined,
+          hasEdits: false,
+          outdated: state.reason,
+        });
+        continue;
+      }
+      const proposal: Suggestion = {
+        ...answer,
+        ...(state.csvLine !== undefined ? { csvLine: state.csvLine } : {}),
+      };
       suggestions.set(proposal.piece, proposal);
-      if (choices[proposal.piece]) continue;
+      if (
+        choices[proposal.piece] ||
+        staleChoices.has(proposal.piece) ||
+        (proposal.inputKey &&
+          dismissed.get(proposal.piece) === proposal.inputKey)
+      )
+        continue;
       if (proposal.hasEdits && proposal.csvLine !== undefined) {
         if (taken.has(proposal.csvLine)) {
           suggestions.set(proposal.piece, {
@@ -508,7 +549,7 @@ export function MappingPanel({
       }
     }
     for (const { piece, error } of review?.failed ?? [])
-      if (!suggestions.has(piece))
+      if (!suggestions.has(piece) || suggestions.get(piece)?.outdated)
         suggestions.set(piece, {
           piece,
           source: "code",
@@ -516,8 +557,8 @@ export function MappingPanel({
           hasEdits: false,
           failed: true,
         });
-    return { choices, suggestions };
-  }, [ready, review, saved, answers, inputKeys]);
+    return { choices, suggestions, staleChoices };
+  }, [ready, review, saved, answers]);
   const scheduled = useMemo(() => new Set(reviewing?.scheduled), [reviewing]);
   const edits = useMemo(
     () =>
@@ -551,33 +592,68 @@ export function MappingPanel({
     }
   }
 
-  const saveManual = (changes: (Choice & { piece: string })[]) => {
-    if (!csvFile || !changes.length) return;
-    void saveChoices({
-      campaignId,
-      ...csvFile,
-      choices: changes,
-      merge: true,
-    }).catch((cause) => setError(campaignError(cause)));
+  const saveManual = (changes: MappingChoice[]) => {
+    if (!hasCsv || !changes.length) return;
+    void saveChoices({ campaignId, choices: changes }).catch((cause) =>
+      setError(campaignError(cause)),
+    );
     setChecked(undefined);
     setAuthorized(false);
   };
+  /**
+   * A choice keeps the hash of its row or order, so it follows the row if lines move and is
+   * stale if the row changes. Without a choice, the automatic choice of the current answer
+   * of Gemini stays set aside, until Gemini answers again.
+   */
+  const anchored = (
+    piece: string,
+    choice: Choice | undefined,
+  ): MappingChoice => {
+    if (choice?.csvLine !== undefined) {
+      const row = ready?.freeRows.find((r) => r.csvLine === choice.csvLine);
+      return {
+        piece,
+        ...choice,
+        ...(row ? { rowHash: rowHash(row.values) } : {}),
+      };
+    }
+    if (choice?.order !== undefined) {
+      const order = ready?.problems
+        .find((p) => p.piece === piece)
+        ?.candidates?.find((c) => c.row === choice.order);
+      return {
+        piece,
+        ...choice,
+        ...(order ? { orderHash: orderHash(order) } : {}),
+      };
+    }
+    const answer = suggestions.get(piece);
+    return answer?.source === "ai" && !answer.outdated && answer.inputKey
+      ? { piece, dismissed: answer.inputKey }
+      : { piece };
+  };
   const choose = (piece: string, choice: Choice | undefined) =>
-    saveManual([{ piece, ...choice }]);
-  const discardChoices = () =>
-    saveManual(Object.keys(choices).map((piece) => ({ piece })));
+    saveManual([anchored(piece, choice)]);
+  /** «Descartar»: every choice is set aside, Gemini's automatic ones too. */
+  const dismissChoices = () =>
+    saveManual(Object.keys(choices).map((piece) => anchored(piece, undefined)));
+  /** After applying: the choices of the corrected pieces are done. */
+  const discardChoices = (pieces: string[]) =>
+    saveManual([...new Set(pieces)].map((piece) => ({ piece })));
 
-  // Pieces Gemini has not answered for their current data (new, changed or failed).
+  // Pieces without a current answer of Gemini (new, changed, outdated or failed).
   const unreviewed = (ready?.problems ?? [])
     .map((p) => p.piece)
-    .filter((piece) => suggestions.get(piece)?.source !== "ai");
+    .filter((piece) => {
+      const answer = suggestions.get(piece);
+      return answer?.source !== "ai" || Boolean(answer.outdated);
+    });
   const askGemini = () =>
     run("start", async () => {
-      if (!ready || !csvFile) return;
+      if (!ready || !hasCsv) return;
       await startReview({
         campaignId,
         selection,
-        csvVersion: csvFile.csvVersion,
         pieces: unreviewed.length
           ? unreviewed
           : ready.groups.flatMap((g) => g.pieces),
@@ -593,7 +669,7 @@ export function MappingPanel({
       const result = await check({
         ...where,
         ...selection,
-        csvVersion: ready.csv.version,
+        csvHash: ready.csv.contentHash ?? "",
         edits,
       });
       if (result.error) return setError(result.error);
@@ -607,7 +683,7 @@ export function MappingPanel({
       const result = await apply({
         ...where,
         ...selection,
-        csvVersion: ready.csv.version,
+        csvHash: ready.csv.contentHash ?? "",
         edits,
         ...(model ? { model } : {}),
       });
@@ -616,7 +692,7 @@ export function MappingPanel({
         if (result.download) setFixed(result.download);
         return;
       }
-      discardChoices();
+      discardChoices(edits.flatMap((edit) => (edit.piece ? [edit.piece] : [])));
       setView(undefined);
       setNotice(
         `Se aplicaron ${result.applied} ${result.applied === 1 ? "cambio" : "cambios"} en «${ready.csv.name}». Drive guarda la versión anterior.` +
@@ -647,7 +723,7 @@ export function MappingPanel({
       onChanged(result.inspection);
     });
 
-  // Reads Drive again. The choices stay while the CSV is the same version.
+  // Reads Drive again. Choices and answers stay while their rows are the same.
   const refresh = () =>
     run("refresh", async () => {
       setChecked(undefined);
@@ -1545,12 +1621,29 @@ export function MappingPanel({
             <div>
               <strong>
                 {suggestion.source === "ai" ? "Gemini" : "Revisión automática"}
+                {suggestion.outdated && (
+                  <span className="qc-tag warn qc-outdated-tag">
+                    Desactualizada
+                  </span>
+                )}
               </strong>
               <p>{suggestion.explanation}</p>
+              {suggestion.outdated && (
+                <p className="qc-mapping-rejected">
+                  {suggestion.outdated} Volvé a revisar la pieza con Gemini.
+                </p>
+              )}
               {suggestion.rejected && (
                 <p className="qc-mapping-rejected">{suggestion.rejected}</p>
               )}
             </div>
+          </div>
+        )}
+
+        {staleChoices.has(problem.piece) && state !== "exclude" && (
+          <div className="qc-callout warning" role="status">
+            <AlertCircle size={16} aria-hidden />
+            <p>{staleChoices.get(problem.piece)}</p>
           </div>
         )}
 
@@ -1752,7 +1845,7 @@ export function MappingPanel({
               className="qc-button ghost small"
               disabled={locked}
               onClick={() => {
-                discardChoices();
+                dismissChoices();
                 setChecked(undefined);
                 setAuthorized(false);
                 setView(undefined);
@@ -2236,7 +2329,7 @@ export function MappingPanel({
                 className="qc-button ghost small"
                 disabled={locked}
                 onClick={() => {
-                  discardChoices();
+                  dismissChoices();
                   setChecked(undefined);
                   setAuthorized(false);
                   if (current?.kind === "changes") setView(undefined);

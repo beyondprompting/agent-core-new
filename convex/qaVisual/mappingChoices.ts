@@ -2,118 +2,79 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query, type QueryCtx } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 import { requireCampaign } from "./access";
+import { mappingChoice, type MappingChoice } from "./model/mappingReview";
 
 /**
  * §5.5: the rows and orders chosen in the mapping panel are saved as they are chosen, so
  * closing the dialog (or losing the connection) does not lose them. They are only proposals:
  * nothing is written in Drive until the user verifies and authorizes the changes.
+ *
+ * One list per campaign, whatever the Drive version of the CSV: each choice keeps the hash of
+ * its row or order, and the panel checks it against the current CSV (`placeChoice`).
  */
 const MAX = 1000;
-const choice = v.object({
-  piece: v.string(),
-  csvLine: v.optional(v.number()),
-  order: v.optional(v.string()),
-  mode: v.optional(v.union(v.literal("csv"), v.literal("same"))),
-  scope: v.optional(v.union(v.literal("campaign"), v.literal("client"))),
-});
 
-function saved(
-  ctx: QueryCtx,
-  campaignId: Id<"qaVisualCampaigns">,
-  csvFileId: string,
-  csvVersion: string,
-) {
-  return ctx.db
-    .query("qaVisualMappingChoices")
-    .withIndex("by_csv", (q) =>
-      q
-        .eq("campaignId", campaignId)
-        .eq("csvFileId", csvFileId)
-        .eq("csvVersion", csvVersion),
-    )
-    .unique();
-}
-
-/**
- * Choices of another version of the same CSV (the newest), when the file changed in Drive.
- * Only real choices: a dismissed automatic choice belonged to the answers of that version.
- */
-async function previous(
-  ctx: QueryCtx,
-  campaignId: Id<"qaVisualCampaigns">,
-  csvFileId: string,
-) {
+/** The newest list of the campaign (older lists come from the per-version choices). */
+async function saved(ctx: QueryCtx, campaignId: Id<"qaVisualCampaigns">) {
   const rows = await ctx.db
     .query("qaVisualMappingChoices")
-    .withIndex("by_csv", (q) =>
-      q.eq("campaignId", campaignId).eq("csvFileId", csvFileId),
-    )
+    .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
     .collect();
-  const last = rows.sort((a, b) => b._creationTime - a._creationTime)[0];
-  return (last?.choices ?? []).filter(
-    (c) => c.csvLine !== undefined || c.order !== undefined,
-  );
+  return rows.sort((a, b) => b._creationTime - a._creationTime);
 }
 
-/**
- * The saved choices of the CSV version the panel shows or, if that version has none yet, the
- * last ones of the same file: the panel keeps those that still fit the pieces.
- */
+/** A choice that records something: a row, an order or a dismissed automatic choice. */
+const keeps = (c: MappingChoice) =>
+  c.csvLine !== undefined || c.order !== undefined || c.dismissed !== undefined;
+
 export const get = query({
-  args: {
-    campaignId: v.id("qaVisualCampaigns"),
-    csvFileId: v.string(),
-    csvVersion: v.string(),
-  },
-  handler: async (ctx, { campaignId, csvFileId, csvVersion }) => {
+  args: { campaignId: v.id("qaVisualCampaigns") },
+  handler: async (ctx, { campaignId }) => {
     await requireCampaign(ctx, campaignId, { draft: true });
-    const row = await saved(ctx, campaignId, csvFileId, csvVersion);
-    return row ? row.choices : await previous(ctx, campaignId, csvFileId);
+    const [row] = await saved(ctx, campaignId);
+    return row?.choices ?? [];
   },
 });
 
+/**
+ * Saves the choices of some pieces over the saved ones. A choice without a row, an order or
+ * `dismissed` removes the piece's choice.
+ */
 export const save = mutation({
   args: {
     campaignId: v.id("qaVisualCampaigns"),
-    csvFileId: v.string(),
-    csvVersion: v.string(),
-    choices: v.array(choice),
-    merge: v.optional(v.boolean()),
+    choices: v.array(mappingChoice),
   },
-  handler: async (
-    ctx,
-    { campaignId, csvFileId, csvVersion, choices, merge },
-  ) => {
+  handler: async (ctx, { campaignId, choices }) => {
     const { user } = await requireCampaign(ctx, campaignId, { draft: true });
     if (
       choices.length > MAX ||
-      choices.some((c) => c.piece.length > 500 || (c.order?.length ?? 0) > 200)
+      choices.some(
+        (c) =>
+          c.piece.length > 500 ||
+          (c.order?.length ?? 0) > 200 ||
+          (c.rowHash?.length ?? 0) > 100 ||
+          (c.orderHash?.length ?? 0) > 100 ||
+          (c.dismissed?.length ?? 0) > 100,
+      )
     )
       throw new ConvexError("Demasiadas elecciones para guardar.");
-    const row = await saved(ctx, campaignId, csvFileId, csvVersion);
-    const base =
-      row?.choices ?? (merge ? await previous(ctx, campaignId, csvFileId) : []);
-    if (merge && base.length) {
-      const next = new Map(base.map((c) => [c.piece, c]));
-      for (const c of choices) next.set(c.piece, c);
-      choices = [...next.values()];
-      if (choices.length > MAX)
-        throw new ConvexError("Demasiadas elecciones para guardar.");
-    }
-    if (!choices.length) {
+    const [row, ...older] = await saved(ctx, campaignId);
+    const next = new Map((row?.choices ?? []).map((c) => [c.piece, c]));
+    for (const c of choices)
+      if (keeps(c)) next.set(c.piece, c);
+      else next.delete(c.piece);
+    const list = [...next.values()];
+    if (list.length > MAX)
+      throw new ConvexError("Demasiadas elecciones para guardar.");
+    for (const old of older) await ctx.db.delete(old._id);
+    if (!list.length) {
       if (row) await ctx.db.delete(row._id);
       return;
     }
-    const value = { csvFileId, csvVersion, choices, updatedBy: user };
+    const value = { choices: list, updatedBy: user };
     if (row) await ctx.db.patch(row._id, value);
-    else {
-      // One version per file is enough: the new one already carries what still applies.
-      for (const old of await ctx.db
-        .query("qaVisualMappingChoices")
-        .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
-        .collect())
-        await ctx.db.delete(old._id);
+    else
       await ctx.db.insert("qaVisualMappingChoices", { campaignId, ...value });
-    }
   },
 });

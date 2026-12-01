@@ -29,7 +29,11 @@ import {
   disposition,
 } from "./model/importContracts";
 
-import { mappingSources, mappingProposal } from "./model/mappingReview";
+import {
+  mappingChoice,
+  mappingSources,
+  mappingProposal,
+} from "./model/mappingReview";
 
 const audience = v.union(v.literal("internal"), v.literal("client"));
 const audioClip = v.object({
@@ -462,7 +466,8 @@ export const qaVisualTables = {
     campaignId: v.id("qaVisualCampaigns"),
     sourceKey: v.string(),
     selection: mappingSources,
-    csvVersion: v.string(),
+    /** Runs before answers recorded their rows (old key); not used. */
+    csvVersion: v.optional(v.string()),
     status: v.union(
       v.literal("running"),
       v.literal("stopped"),
@@ -485,8 +490,9 @@ export const qaVisualTables = {
     proposals: v.optional(v.array(mappingProposal)),
     error: v.optional(v.string()),
   }).index("by_run_status", ["runId", "status"]),
-  // §5.5: the last answer of Gemini for each piece, with the fingerprint of what it saw. It
-  // is shown while the data of the piece is the same, whatever CSV version or review run.
+  // §5.5: the last answer of Gemini for each piece, with the rows and orders it depends on
+  // (`proposal.deps`). The panel shows it as current while those are the same, and as
+  // outdated when one of them changed, whatever CSV version or review run.
   qaVisualMappingProposals: defineTable({
     campaignId: v.id("qaVisualCampaigns"),
     piece: v.string(),
@@ -503,26 +509,17 @@ export const qaVisualTables = {
     data: v.bytes(),
     checkedAt: v.number(),
   }).index("by_campaign", ["campaignId"]),
-  // §5.5: rows and orders chosen in the mapping panel and not applied yet, so closing the
-  // dialog loses nothing. A new CSV version starts from the last choices of the same file;
-  // the panel keeps only those that still fit the pieces.
+  // §5.5: rows and orders chosen in the mapping panel and not applied yet, one document per
+  // campaign, so closing the dialog loses nothing. Each choice keeps the hash of its row or
+  // order: it follows the row if its line moves and is shown as stale if the row changes.
   qaVisualMappingChoices: defineTable({
     campaignId: v.id("qaVisualCampaigns"),
-    csvFileId: v.string(),
-    csvVersion: v.string(),
-    choices: v.array(
-      v.object({
-        piece: v.string(),
-        csvLine: v.optional(v.number()),
-        order: v.optional(v.string()),
-        mode: v.optional(v.union(v.literal("csv"), v.literal("same"))),
-        scope: v.optional(v.union(v.literal("campaign"), v.literal("client"))),
-      }),
-    ),
+    /** Choices saved per CSV version before they were anchored to their rows; not used. */
+    csvFileId: v.optional(v.string()),
+    csvVersion: v.optional(v.string()),
+    choices: v.array(mappingChoice),
     updatedBy: v.id("users"),
-  })
-    .index("by_campaign", ["campaignId"])
-    .index("by_csv", ["campaignId", "csvFileId", "csvVersion"]),
+  }).index("by_campaign", ["campaignId"]),
   qaVisualSourceDocuments: defineTable({
     campaign: v.string(),
     name: v.string(),

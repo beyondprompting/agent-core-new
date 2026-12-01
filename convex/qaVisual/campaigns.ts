@@ -299,12 +299,8 @@ export const activate = internalMutation({
             : ("missing" as const),
       };
     await clearCampaignReviews(ctx, campaignId);
+    // The choices and the answers of Gemini stay for «Resolver mapeo» of the campaign.
     await ctx.db.patch(campaignId, { status: "active", name, sourceSelection });
-    for (const row of await ctx.db
-      .query("qaVisualMappingChoices")
-      .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
-      .collect())
-      await ctx.db.delete(row._id);
     await queueSync(ctx, campaignId);
     return { status: "created" as const };
   },
