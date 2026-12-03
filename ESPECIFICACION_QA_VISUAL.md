@@ -184,12 +184,12 @@ Las verificaciones de las fuentes (§5.1–5.3) no cambian. Cuando están las tr
 - **Estados por pieza** (`model/mappingStatus.ts`): vinculada, excluida, sin fila en el CSV, con el ID repetido en el CSV (filas con datos distintos), sin pedido en la matriz o con más de un pedido posible. Se calculan con el mismo vinculador del análisis (`linkOrders` en `model/requirements.ts`).
 - **Pedidos repetidos en la matriz**: si varias filas dicen lo mismo, se elige primero por medidas (`I`/`J` contra `ANCHO_PX`/`ALTO_PX`) y después por la columna `FECHA` de la plantilla nueva, contra `SLOT_FECHA` o, si no alcanza, contra el nombre del archivo. La fecha de esa columna pasa a ser la vigencia esperada cuando la oferta no la trae. Se avisa con `excel_row_by_date` (informativo). Son reglas de la estructura de la plantilla, no de nombres.
 - **Qué se muestra**: «X de N piezas vinculadas» y tres pasos:
-  1. **Hallazgos**: qué hay que hacer, en palabras simples, con un número por problema. Cada pieza va en uno solo, según lo que se sabe de ella:
+  1. **Hallazgos**: qué hay que hacer, en palabras simples, con el total de piezas que tienen cada problema. Una pieza cuenta en todos los problemas que tiene, así que los totales no suman la cantidad de piezas:
+     - **No coinciden con ningún nombre del CSV**: todas las piezas cuyo nombre no es igual a ningún `ID_PIEZA` (por ejemplo, las 70), y cuántas todavía no se buscaron.
      - **Nombres escritos distinto en el CSV**: la fila existe (la eligió la persona o la propuso la IA) y hay que corregir su `ID_PIEZA`; se agrupan por el cambio, calculado por código («2 · Hay que agregar «OFFLINE_» y «_HOY»»), con **Aceptar** por grupo y para todas.
      - **Filas repetidas en el CSV**: el nombre de la pieza está en varias filas, o las filas más parecidas a la pieza (casi todas las palabras del nombre y la misma medida) tienen el mismo `ID_PIEZA`, o la IA propuso una fila que tiene los mismos datos que otra. Se muestran las líneas y la persona elige.
      - **Fila ya usada**: la IA propuso una fila que ya es de otra pieza.
      - **Sin ninguna fila en el CSV**: la IA no encontró ninguna; hay que agregarla en Drive, elegirla a mano o excluir la pieza.
-     - **No coinciden con ningún nombre del CSV**: todavía nadie buscó su fila (**Buscar con IA** o elegirla a mano).
      - **No coinciden con la matriz**: la fila de la pieza, o la fila que va a tomar, dice algo distinto que el pedido más parecido; se agrupan por la diferencia («Formato: «POST» en el CSV, «Post Estático» en la matriz»). Las que todavía no tienen fila se deciden después de resolver su nombre, porque la equivalencia o el cambio se verifican con la pieza ya vinculada. El código calcula, para cada fila libre, si coincide con la matriz (`FreeRow.matrix`), sin la IA.
      - **Más de un pedido posible** y, como aviso, **filas del CSV que no son de ninguna pieza**.
      

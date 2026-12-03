@@ -83,15 +83,17 @@ type Screen =
   | "equivalences"
   | "exclusions";
 /**
- * What the team has to do with a piece, as «Hallazgos» and the filters of the table say it.
- * A piece has one kind, and also `matrix` when the row it takes will differ from the matrix.
+ * The problems of a piece, as «Hallazgos» and the filters of the table count them. `kindOf`
+ * is what is known about the piece now; `kindsOf`, every problem it has: a piece without a
+ * row is `nomatch` and, besides, `rename`, `repeated`, `taken` or `norow`, and `matrix` when
+ * the row it takes will differ from the matrix. Each finding counts all its pieces.
  */
 type Kind =
   | "rename"
   | "repeated"
   | "taken"
   | "norow"
-  | "unreviewed"
+  | "nomatch"
   | "matrix"
   | "ambiguous";
 type Filter = Kind | "all";
@@ -849,7 +851,7 @@ export function MappingPanel({
     const answer = suggestions.get(piece);
     if (answer?.rejectedKind) return answer.rejectedKind;
     if (tiedRows(piece).length) return "repeated";
-    return answer?.source === "ai" && !answer.outdated ? "norow" : "unreviewed";
+    return answer?.source === "ai" && !answer.outdated ? "norow" : "nomatch";
   };
   /** The differences with the matrix of the row a piece will take, before it takes it. */
   const futureDifferences = (piece: string) => {
@@ -878,10 +880,14 @@ export function MappingPanel({
   };
   const kindsOf = (piece: string): Kind[] => {
     const kind = kindOf(piece);
-    return (kind === "rename" || kind === "repeated") &&
-      futureDifferences(piece)
-      ? [kind, "matrix"]
-      : [kind];
+    const kinds = new Set<Kind>([kind]);
+    if (byPiece.get(piece)?.status === "csv_missing") {
+      kinds.add("nomatch");
+      // A row found among rows with the same ID: the CSV still repeats it.
+      if (repeatedLines(piece).length > 1) kinds.add("repeated");
+      if (futureDifferences(piece)) kinds.add("matrix");
+    }
+    return [...kinds];
   };
   /** The CSV lines a piece is about, when it has more than one possible row. */
   const repeatedLines = (piece: string) => {
@@ -1988,16 +1994,16 @@ export function MappingPanel({
     repeated: "Filas repetidas",
     taken: "Fila ya usada",
     norow: "Sin fila en el CSV",
-    unreviewed: "Sin coincidencia",
+    nomatch: "Sin coincidencia de nombre",
     matrix: "Distinto que la matriz",
     ambiguous: "Varios pedidos",
   };
   const kindOrder: Kind[] = [
+    "nomatch",
     "rename",
     "repeated",
     "taken",
     "norow",
-    "unreviewed",
     "matrix",
     "ambiguous",
   ];
@@ -2180,15 +2186,19 @@ export function MappingPanel({
           </li>,
         );
       actions = [<span key="solve">{solve("Resolver", true)}</span>];
-    } else if (kind === "unreviewed") {
+    } else if (kind === "nomatch") {
+      const unknown = pieces.filter((p) => kindOf(p) === "nomatch").length;
       title = `${plural(n, "pieza no coincide", "piezas no coinciden")} con ningún nombre del CSV`;
-      detail =
-        running.length > 0
-          ? `La IA está buscando su fila (${running.length}).`
-          : "Ningún ID_PIEZA es igual a su nombre. La IA puede buscar la fila de cada una, o la elegís a mano.";
+      detail = `Ningún ID_PIEZA es igual al nombre del archivo. Debajo, cada problema que se encontró en ellas.${
+        unknown
+          ? running.length
+            ? ` La IA está buscando la fila de ${running.length}.`
+            : ` A ${plural(unknown, "pieza", "piezas")} todavía no se le buscó la fila: buscala con IA o elegila a mano.`
+          : ""
+      }`;
       actions = [
         <span key="ai">{ai("Buscar con IA")}</span>,
-        <span key="solve">{solve("Elegir a mano", !missing.length)}</span>,
+        <span key="solve">{solve("Ver en la tabla", !missing.length)}</span>,
       ];
     } else if (kind === "matrix") {
       const later = pieces.filter(
@@ -2247,7 +2257,7 @@ export function MappingPanel({
             "propuestas por aceptar",
           )
         : "",
-      running.length && kind !== "unreviewed"
+      running.length && kind !== "nomatch"
         ? `La IA está revisando ${running.length}`
         : "",
     ].filter(Boolean);
