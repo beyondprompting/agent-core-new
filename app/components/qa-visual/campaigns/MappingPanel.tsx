@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
   checkAnswer,
@@ -51,6 +58,9 @@ type Suggestion = Omit<Proposal, "deps"> & {
   failed?: boolean;
   /** The answer no longer matches the rows it saw: shown, never chosen automatically. */
   outdated?: string;
+  /** Why its row cannot be accepted: taken by another piece, or rows with the same data. */
+  rejectedKind?: "taken" | "repeated";
+  rejectedLines?: number[];
 };
 type Edit = FunctionArgs<
   typeof api.qaVisual.campaignRegistration.applyCsvFix
@@ -71,7 +81,19 @@ type Screen =
   | "orphans"
   | "equivalences"
   | "exclusions";
-type Filter = Problem["status"] | "all";
+/**
+ * What the team has to do with a piece, as «Hallazgos» and the filters of the table say it.
+ * A piece has one kind, and also `matrix` when the row it takes will differ from the matrix.
+ */
+type Kind =
+  | "rename"
+  | "repeated"
+  | "taken"
+  | "norow"
+  | "unreviewed"
+  | "matrix"
+  | "ambiguous";
+type Filter = Kind | "all";
 
 /** Names of the identity columns for people. */
 const columnName: Record<string, string> = {
@@ -508,6 +530,8 @@ export function MappingPanel({
           csvLine: undefined,
           hasEdits: false,
           rejected: `La fila de la línea ${proposal.csvLine} ya está elegida para otra pieza. Elegí la fila a mano.`,
+          rejectedKind: "taken",
+          rejectedLines: [proposal.csvLine],
         });
         continue;
       }
@@ -518,6 +542,8 @@ export function MappingPanel({
           csvLine: undefined,
           hasEdits: false,
           rejected: `Las líneas ${[proposal.csvLine, ...same.map((r) => r.csvLine)].join(" y ")} tienen los mismos datos: elegí vos cuál es la de esta pieza.`,
+          rejectedKind: "repeated",
+          rejectedLines: [proposal.csvLine, ...same.map((r) => r.csvLine)],
         });
     }
     for (const { piece, error } of review?.failed ?? [])
@@ -532,6 +558,23 @@ export function MappingPanel({
     return { choices, suggestions, staleChoices };
   }, [ready, review, saved, answers]);
   const scheduled = useMemo(() => new Set(reviewing?.scheduled), [reviewing]);
+  // The free rows most similar to each piece without a row, as the table offers them.
+  const similarRows = useMemo(
+    () =>
+      new Map(
+        (ready?.problems ?? [])
+          .filter((p) => p.status === "csv_missing")
+          .map((p) => [
+            p.piece,
+            rankRows(
+              { name: p.piece, width: p.width, height: p.height },
+              ready!.freeRows,
+              rowSize,
+            ).slice(0, 8),
+          ]),
+      ),
+    [ready],
+  );
   const edits = useMemo(
     () =>
       ready
@@ -770,8 +813,91 @@ export function MappingPanel({
   const pendingCount = ordered.filter((p) => stateOf(p) === "pending").length;
   const needle = fold(query.trim());
   const matches = (piece: string) => !needle || fold(piece).includes(needle);
+  const duplicateLines = new Set(
+    ready.problems.flatMap((p) =>
+      p.status === "csv_duplicate" ? (p.csvLines ?? []) : [],
+    ),
+  );
+  const freeAt = (line: number | undefined) =>
+    line === undefined
+      ? undefined
+      : ready.freeRows.find((r) => r.csvLine === line);
+  /** The row a piece without a row would take: chosen, or proposed by the AI. */
+  const targetRow = (piece: string) =>
+    freeAt(choices[piece]?.csvLine ?? proposalOf(piece)?.csvLine);
+  /**
+   * The free rows clearly like a piece share their ID (and how similar they are): nothing in
+   * the name tells them apart, so the team chooses. Code knows it without the AI.
+   */
+  const tiedRows = (piece: string) => {
+    // Rows that repeat the exact name of another piece are that piece's to choose.
+    const free = (similarRows.get(piece) ?? []).filter(({ row }) => {
+      const owner = takenLines.get(row.csvLine);
+      return (!owner || owner === piece) && !duplicateLines.has(row.csvLine);
+    });
+    const best = free[0];
+    // Only rows clearly like the piece: most of the words of the name and the same size.
+    const problem = byPiece.get(piece);
+    if (!best || best.score < 0.6 || (problem?.width && !best.sized)) return [];
+    const ties = free.filter(
+      (item) =>
+        fold(item.row.id) === fold(best.row.id) && item.score === best.score,
+    );
+    return ties.length > 1 ? ties.map(({ row }) => row.csvLine) : [];
+  };
+  const kindOf = (piece: string): Kind => {
+    const problem = byPiece.get(piece)!;
+    if (problem.status === "csv_duplicate") return "repeated";
+    if (problem.status === "matrix_missing") return "matrix";
+    if (problem.status === "matrix_ambiguous") return "ambiguous";
+    if (targetRow(piece)) return "rename";
+    const answer = suggestions.get(piece);
+    if (answer?.rejectedKind) return answer.rejectedKind;
+    if (tiedRows(piece).length) return "repeated";
+    return answer?.source === "ai" && !answer.outdated ? "norow" : "unreviewed";
+  };
+  /** The differences with the matrix of the row a piece will take, before it takes it. */
+  const futureDifferences = (piece: string) => {
+    if (byPiece.get(piece)?.status !== "csv_missing") return undefined;
+    const target = targetRow(piece);
+    // Without a row yet, repeated rows that all differ in the same way also tell it.
+    const rows = target
+      ? [target]
+      : repeatedLines(piece).flatMap((line) => {
+          const row = freeAt(line);
+          return row ? [row] : [];
+        });
+    const [first] = rows;
+    const matrix = first?.matrix;
+    if (
+      matrix?.status !== "missing" ||
+      !matrix.differences?.length ||
+      rows.some(
+        (row) =>
+          JSON.stringify(row.matrix?.differences) !==
+          JSON.stringify(matrix.differences),
+      )
+    )
+      return undefined;
+    return matrix.differences;
+  };
+  const kindsOf = (piece: string): Kind[] => {
+    const kind = kindOf(piece);
+    return (kind === "rename" || kind === "repeated") &&
+      futureDifferences(piece)
+      ? [kind, "matrix"]
+      : [kind];
+  };
+  /** The CSV lines a piece is about, when it has more than one possible row. */
+  const repeatedLines = (piece: string) => {
+    const problem = byPiece.get(piece)!;
+    if (problem.status === "csv_duplicate") return problem.csvLines ?? [];
+    return suggestions.get(piece)?.rejectedKind === "repeated"
+      ? (suggestions.get(piece)?.rejectedLines ?? [])
+      : tiedRows(piece);
+  };
   const inFilter = (piece: string) =>
-    filter === "all" || byPiece.get(piece)?.status === filter;
+    filter === "all" || kindsOf(piece).includes(filter);
   const visible = ordered.filter((p) => inFilter(p) && matches(p));
   const others = [
     {
@@ -2058,7 +2184,13 @@ export function MappingPanel({
   };
   /** The line of the CSV a piece is shown at: its row, or the row it would take. */
   const lineOf = (problem: Problem) => {
-    if (problem.status === "csv_missing") return shownRow(problem)?.csvLine;
+    if (problem.status === "csv_missing") {
+      const lines = repeatedLines(problem.piece);
+      return (
+        shownRow(problem)?.csvLine ??
+        (lines.length ? Math.min(...lines) : undefined)
+      );
+    }
     const chosenLine = choices[problem.piece]?.csvLine;
     const lines = problem.csvLines ?? [];
     return chosenLine !== undefined && lines.includes(chosenLine)
@@ -2072,123 +2204,379 @@ export function MappingPanel({
     .map((piece, i) => ({ piece, i, line: lineOf(byPiece.get(piece)!) }))
     .sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity) || a.i - b.i)
     .map(({ piece }) => piece);
-  const valuesOf = (problem: Problem) =>
-    problem.status === "matrix_missing" || problem.status === "matrix_ambiguous"
-      ? problem.csv
-      : shownRow(problem)?.values;
+  const valuesOf = (problem: Problem) => {
+    if (
+      problem.status === "matrix_missing" ||
+      problem.status === "matrix_ambiguous"
+    )
+      return problem.csv;
+    const row = shownRow(problem);
+    if (row) return row.values;
+    // Repeated rows with the same data: what they say is known.
+    const rows = repeatedLines(problem.piece).flatMap((line) => {
+      const found = rowAt(line);
+      return found ? [found] : [];
+    });
+    return rows.length && sameRows(rows) ? rows[0].values : undefined;
+  };
   const identityColumns = Object.keys(columnName).filter(
     (c) => c !== "ID_PIEZA",
   );
   // The columns of the table: FORMATO_TIPO always; the other identity columns when one of the
   // pieces shown differs from the matrix there.
+  /** The differences with the matrix of a piece: of its row, or of the row it will take. */
+  const differencesOf = (problem: Problem) =>
+    shownOrder(problem)?.differences ?? futureDifferences(problem.piece);
   const tableColumns = identityColumns.filter(
     (column) =>
       column === "FORMATO_TIPO" ||
       visible.some((piece) =>
-        shownOrder(byPiece.get(piece)!)?.differences.some(
-          (d) => d.column === column,
-        ),
+        differencesOf(byPiece.get(piece)!)?.some((d) => d.column === column),
       ),
   );
 
-  /** Proposals of Gemini not marked yet, grouped by the change they make. */
-  function patternsOf(pieces: string[]) {
-    const groups = new Map<string, { label: string; pieces: string[] }>();
-    for (const piece of openProposals(pieces)) {
-      const problem = byPiece.get(piece)!;
-      const proposal = proposalOf(piece)!;
-      let key = "other";
-      let label = "";
-      if (problem.status === "csv_missing" && proposal.csvLine !== undefined) {
-        const row = rowAt(proposal.csvLine);
-        const summary = row && diffSummary(diffText(row.id, stem(piece)), 6);
-        if (summary) {
-          key = `id:${JSON.stringify(summary)}`;
-          const list = (items: string[]) =>
-            items
-              .map((item) => `«${item}»`)
-              .join(", ")
-              .replace(/, ([^,]+)$/, " y $1");
-          label = [
-            summary.added.length ? `agregar ${list(summary.added)}` : "",
-            summary.removed.length ? `quitar ${list(summary.removed)}` : "",
-          ]
-            .filter(Boolean)
-            .join(" y ");
-          label = `La IA propone ${label} en su ID_PIEZA`;
-        }
-      } else if (proposal.order) {
-        const order = problem.candidates?.find((c) => c.row === proposal.order);
-        if (order?.differences.length) {
-          key = `order:${JSON.stringify(order.differences)}`;
-          label = `La IA propone cambiar en el CSV ${order.differences
-            .map(
-              (d) =>
-                `${columnName[d.column] ?? d.column} «${d.csvValue || "(vacío)"}» por «${d.matrixValue}»`,
-            )
-            .join(" y ")}`;
-        }
-      }
-      const group = groups.get(key) ?? { label, pieces: [] };
-      group.pieces.push(piece);
-      groups.set(key, group);
+  const quoted = (items: string[]) =>
+    items
+      .map((item) => `«${item}»`)
+      .join(", ")
+      .replace(/, ([^,]+)$/, " y $1");
+  /** «agregar «OFFLINE_» y «_HOY»»: how the ID of a row changes to the piece's name. */
+  const idChange = (piece: string) => {
+    const row = targetRow(piece);
+    const summary = row && diffSummary(diffText(row.id, stem(piece)), 6);
+    if (!summary) return undefined;
+    return [
+      summary.added.length ? `agregar ${quoted(summary.added)}` : "",
+      summary.removed.length ? `quitar ${quoted(summary.removed)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" y ");
+  };
+  /** «Formato: «POST» en el CSV, «Post Estático» en la matriz». */
+  const differenceText = (differences: Candidate["differences"]) =>
+    differences
+      .map(
+        (d) =>
+          `${columnName[d.column] ?? d.column}: «${d.csvValue || "(vacío)"}» en el CSV, «${d.matrixValue}» en la matriz`,
+      )
+      .join(" · ");
+  /** Pieces grouped by a text, the largest groups first. */
+  function groupBy(
+    pieces: string[],
+    keyOf: (piece: string) => string | undefined,
+  ) {
+    const groups = new Map<string, string[]>();
+    const rest: string[] = [];
+    for (const piece of pieces) {
+      const key = keyOf(piece);
+      if (key === undefined) rest.push(piece);
+      else groups.set(key, [...(groups.get(key) ?? []), piece]);
     }
-    const all = [...groups.entries()].sort(
-      (a, b) => b[1].pieces.length - a[1].pieces.length,
-    );
-    const shown = all.filter(
-      ([key, g]) => key !== "other" && g.pieces.length > 1,
-    );
-    const rest = all
-      .filter((entry) => !shown.includes(entry))
-      .flatMap(([, g]) => g.pieces);
-    return { shown: shown.map(([key, g]) => ({ key, ...g })), rest };
+    return {
+      groups: [...groups.entries()]
+        .map(([label, list]) => ({ label, pieces: list }))
+        .sort((a, b) => b.pieces.length - a.pieces.length),
+      rest,
+    };
   }
 
-  const findingText: Record<
-    Problem["status"],
-    (n: number) => { title: string; detail: string }
-  > = {
-    csv_missing: (n) => ({
-      title: `${n} ${n === 1 ? "pieza no coincide" : "piezas no coinciden"} con ningún nombre del CSV`,
-      detail:
-        "El nombre del archivo no es igual a ningún ID_PIEZA del CSV. Hay que encontrar su fila.",
-    }),
-    csv_duplicate: (n) => ({
-      title: `${n} ${n === 1 ? "pieza tiene" : "piezas tienen"} su nombre en varias filas del CSV`,
-      detail: "Hay que elegir cuál de esas filas es la de cada pieza.",
-    }),
-    matrix_missing: (n) => ({
-      title: `${n} ${n === 1 ? "pieza no coincide" : "piezas no coinciden"} con ningún pedido de la matriz`,
-      detail:
-        "Su fila del CSV no dice lo mismo que la matriz del cliente. Se corrige el CSV o se aprueba que dicen lo mismo; la matriz no se modifica.",
-    }),
-    matrix_ambiguous: (n) => ({
-      title: `${n} ${n === 1 ? "pieza coincide" : "piezas coinciden"} con más de un pedido de la matriz`,
-      detail:
-        "Los pedidos no se distinguen por medidas ni por fecha. Completá esos datos en el CSV en Drive y tocá «Actualizar», o excluí la pieza.",
-    }),
+  const kindName: Record<Kind, string> = {
+    rename: "Nombre distinto",
+    repeated: "Filas repetidas",
+    taken: "Fila ya usada",
+    norow: "Sin fila en el CSV",
+    unreviewed: "Sin coincidencia",
+    matrix: "Distinto que la matriz",
+    ambiguous: "Varios pedidos",
   };
-  const filterName: Record<Problem["status"], string> = {
-    csv_missing: "Sin fila en el CSV",
-    csv_duplicate: "Nombre repetido",
-    matrix_missing: "Sin pedido en la matriz",
-    matrix_ambiguous: "Varios pedidos",
-  };
-  const tone: Record<Problem["status"], string> = {
-    csv_missing: "danger",
-    csv_duplicate: "warn",
-    matrix_missing: "warn",
-    matrix_ambiguous: "warn",
-  };
+  const kindOrder: Kind[] = [
+    "rename",
+    "repeated",
+    "taken",
+    "norow",
+    "unreviewed",
+    "matrix",
+    "ambiguous",
+  ];
   const plural = (n: number, one: string, many: string) =>
     `${n} ${n === 1 ? one : many}`;
+  const piecesOf = (kind: Kind) =>
+    ordered.filter((piece) => kindsOf(piece).includes(kind));
 
-  function othersLinks() {
-    if (!others.length) return null;
+  /** A short line under a finding, with what it groups and its own buttons. */
+  function findingLine(
+    key: string,
+    count: number | undefined,
+    text: string,
+    buttons: ReactNode,
+  ) {
+    return (
+      <li key={key}>
+        {count !== undefined && (
+          <b className="qc-finding-line-count">{count}</b>
+        )}
+        <span>{text}</span>
+        {buttons}
+      </li>
+    );
+  }
+
+  /** The finding of one kind: how many, what happens, what to do. */
+  function finding(kind: Kind) {
+    const pieces = piecesOf(kind);
+    if (!pieces.length) return null;
+    const n = pieces.length;
+    const marked = pieces.filter((p) => stateOf(p) === "chosen");
+    const proposals = openProposals(pieces);
+    // In «no coincide con la matriz», the AI only helps the pieces that already have a row.
+    const missing = pieces.filter(
+      (p) =>
+        isUnreviewed(p) &&
+        !(scheduled.has(p) && !suggestions.has(p)) &&
+        (kind !== "matrix" || byPiece.get(p)?.status !== "csv_missing"),
+    );
+    const running = pieces.filter(
+      (p) =>
+        scheduled.has(p) &&
+        (!suggestions.has(p) || suggestions.get(p)?.outdated),
+    );
+    const view = (piece?: string) => (
+      <button
+        type="button"
+        className="qc-link-button"
+        onClick={() => showTable(kind, piece)}
+      >
+        Ver
+      </button>
+    );
+    const ai = (label: string) =>
+      hasCsv && !reviewing && missing.length > 0 ? (
+        <button
+          type="button"
+          className="qc-button secondary small"
+          disabled={busy}
+          title="La IA propone cómo resolverlas. No cambia nada."
+          onClick={() => void askGemini(missing)}
+        >
+          <Sparkles size={14} aria-hidden />
+          {label} ({missing.length})
+        </button>
+      ) : null;
+    const solve = (label: string, primary: boolean) => (
+      <button
+        type="button"
+        className={`qc-button small ${primary ? "primary" : "ghost"}`}
+        onClick={() => showTable(kind)}
+      >
+        {label}
+        <ArrowRight size={14} aria-hidden />
+      </button>
+    );
+    let title = "";
+    let detail = "";
+    let lines: ReactNode[] = [];
+    let actions: ReactNode[] = [];
+    if (kind === "rename") {
+      const byChange = groupBy(pieces, idChange);
+      title = `${plural(n, "nombre está escrito", "nombres están escritos")} distinto en el CSV`;
+      detail =
+        byChange.groups.length === 1 && !byChange.rest.length
+          ? `La fila existe, pero hay que ${byChange.groups[0].label} en su ID_PIEZA para que coincida con la pieza.`
+          : "La fila existe, pero su ID_PIEZA no es igual al nombre de la pieza. Se corrige el ID en el CSV.";
+      lines =
+        byChange.groups.length > 1
+          ? byChange.groups.map((group) => {
+              const open = openProposals(group.pieces);
+              return findingLine(
+                group.label,
+                group.pieces.length,
+                `Hay que ${group.label}`,
+                <>
+                  {view(group.pieces[0])}
+                  {open.length > 0 && (
+                    <button
+                      type="button"
+                      className="qc-button secondary small"
+                      disabled={busy}
+                      onClick={() => acceptProposals(open)}
+                    >
+                      Aceptar {open.length}
+                    </button>
+                  )}
+                </>,
+              );
+            })
+          : [];
+      if (byChange.groups.length > 1 && byChange.rest.length)
+        lines.push(
+          findingLine(
+            "rest",
+            byChange.rest.length,
+            "Con otros cambios en el ID",
+            view(byChange.rest[0]),
+          ),
+        );
+      actions = [
+        proposals.length > 0 && (
+          <button
+            key="accept"
+            type="button"
+            className="qc-button primary small"
+            disabled={busy}
+            title="Las marca para aplicar. Nada se escribe en el CSV hasta que confirmes."
+            onClick={() => acceptProposals(proposals)}
+          >
+            <Check size={14} aria-hidden />
+            Aceptar{" "}
+            {proposals.length === 1
+              ? "la propuesta"
+              : `las ${proposals.length}`}
+          </button>
+        ),
+        <span key="solve">{solve("Ver en la tabla", false)}</span>,
+      ];
+    } else if (kind === "repeated") {
+      title = `${plural(n, "pieza tiene", "piezas tienen")} filas repetidas en el CSV`;
+      detail =
+        "Hay más de una fila con el mismo ID_PIEZA, así que no se sabe cuál es la de cada pieza. Elegí la fila de cada una; a las otras se les quita el ID.";
+      lines = pieces.slice(0, 4).map((piece) =>
+        findingLine(
+          piece,
+          repeatedLines(piece).length,
+          `filas (líneas ${repeatedLines(piece)
+            .join(", ")
+            .replace(/, (\d+)$/, " y $1")}) · ${stem(piece)}`,
+          view(piece),
+        ),
+      );
+      if (n > 4)
+        lines.push(
+          <li key="more" className="qc-finding-more">
+            y {plural(n - 4, "pieza más", "piezas más")}
+          </li>,
+        );
+      actions = [<span key="solve">{solve("Elegir las filas", true)}</span>];
+    } else if (kind === "taken") {
+      title = `${plural(n, "pieza apunta", "piezas apuntan")} a una fila que ya es de otra pieza`;
+      detail =
+        "La IA propuso una fila que ya elegiste para otra pieza. Elegí otra fila o revisá cuál de las dos piezas es la correcta.";
+      actions = [<span key="solve">{solve("Resolver", true)}</span>];
+    } else if (kind === "norow") {
+      title = `${plural(n, "pieza no tiene", "piezas no tienen")} ninguna fila en el CSV`;
+      detail =
+        "La IA no encontró ninguna fila para estas piezas. Agregalas al CSV en Drive y tocá «Actualizar», elegí una fila a mano o excluilas del análisis.";
+      lines = pieces
+        .slice(0, 4)
+        .map((piece) =>
+          findingLine(piece, undefined, stem(piece), view(piece)),
+        );
+      if (n > 4)
+        lines.push(
+          <li key="more" className="qc-finding-more">
+            y {plural(n - 4, "pieza más", "piezas más")}
+          </li>,
+        );
+      actions = [<span key="solve">{solve("Resolver", true)}</span>];
+    } else if (kind === "unreviewed") {
+      title = `${plural(n, "pieza no coincide", "piezas no coinciden")} con ningún nombre del CSV`;
+      detail =
+        running.length > 0
+          ? `La IA está buscando su fila (${running.length}).`
+          : "Ningún ID_PIEZA es igual a su nombre. La IA puede buscar la fila de cada una, o la elegís a mano.";
+      actions = [
+        <span key="ai">{ai("Buscar con IA")}</span>,
+        <span key="solve">{solve("Elegir a mano", !missing.length)}</span>,
+      ];
+    } else if (kind === "matrix") {
+      const later = pieces.filter(
+        (p) => byPiece.get(p)?.status === "csv_missing",
+      );
+      const byDifference = groupBy(pieces, (piece) => {
+        const differences = differencesOf(byPiece.get(piece)!);
+        return differences?.length ? differenceText(differences) : undefined;
+      });
+      title = `${plural(n, "pieza no coincide", "piezas no coinciden")} con la matriz`;
+      detail =
+        "Su fila del CSV dice algo distinto que el pedido de la matriz. Se cambia el CSV o se aprueba que son lo mismo; la matriz del cliente no se modifica." +
+        (later.length
+          ? ` ${later.length === n ? "Se deciden" : `${later.length} se deciden`} cuando cada pieza tenga su fila: primero hay que resolver su nombre.`
+          : "");
+      lines = byDifference.groups.map((group) =>
+        findingLine(
+          group.label,
+          group.pieces.length,
+          group.label,
+          view(group.pieces[0]),
+        ),
+      );
+      if (byDifference.rest.length)
+        lines.push(
+          findingLine(
+            "rest",
+            byDifference.rest.length,
+            "Sin un pedido parecido en la matriz",
+            view(byDifference.rest[0]),
+          ),
+        );
+      actions = [
+        <span key="ai">{ai("Revisar con IA")}</span>,
+        <span key="solve">
+          {solve(
+            later.length === n ? "Ver en la tabla" : "Decidir",
+            later.length < n,
+          )}
+        </span>,
+      ];
+    } else {
+      title = `${plural(n, "pieza coincide", "piezas coinciden")} con más de un pedido de la matriz`;
+      detail =
+        "Los pedidos no se distinguen por medidas ni por fecha. Completá esos datos en el CSV en Drive y tocá «Actualizar», o excluí la pieza.";
+      actions = [<span key="solve">{solve("Ver en la tabla", true)}</span>];
+    }
+    const progress = [
+      marked.length
+        ? plural(marked.length, "marcada para aplicar", "marcadas para aplicar")
+        : "",
+      kind === "rename" && proposals.length
+        ? plural(
+            proposals.length,
+            "propuesta por aceptar",
+            "propuestas por aceptar",
+          )
+        : "",
+      running.length && kind !== "unreviewed"
+        ? `La IA está revisando ${running.length}`
+        : "",
+    ].filter(Boolean);
+    return (
+      <li key={kind} className="qc-finding">
+        <span
+          className={`qc-finding-count ${kind === "rename" ? "primary" : kind === "norow" ? "danger" : "warn"}`}
+        >
+          {n}
+        </span>
+        <div className="qc-finding-body">
+          <strong>{title}</strong>
+          <p>{detail}</p>
+          {progress.length > 0 && (
+            <p className="qc-finding-progress">{progress.join(" · ")}</p>
+          )}
+          {lines.length > 0 && <ul className="qc-finding-patterns">{lines}</ul>}
+        </div>
+        <div className="qc-finding-actions">{actions}</div>
+      </li>
+    );
+  }
+
+  /** Lists that are not findings. The orphan rows are a finding of their own when there are pieces. */
+  function othersLinks(withOrphans = true) {
+    const shown = others.filter(
+      (item) => withOrphans || item.kind !== "orphans",
+    );
+    if (!shown.length) return null;
     return (
       <div className="qc-findings-others">
-        {others.map((item) => (
+        {shown.map((item) => (
           <button
             key={item.kind}
             type="button"
@@ -2202,7 +2590,7 @@ export function MappingPanel({
     );
   }
 
-  /** «Hallazgos»: what code found, by kind, and how to solve each kind. */
+  /** «Hallazgos»: what was found, by what has to be done, and how to do it. */
   function findingsScreen() {
     if (!ordered.length)
       return (
@@ -2221,174 +2609,81 @@ export function MappingPanel({
           {othersLinks()}
         </div>
       );
+    const kinds = kindOrder.filter((kind) => piecesOf(kind).length);
+    const orphans = ready!.orphanRows.length;
+    const withoutRow = ordered.filter(
+      (p) => byPiece.get(p)?.status === "csv_missing",
+    ).length;
+    const missing = ordered.filter(
+      (p) => isUnreviewed(p) && !(scheduled.has(p) && !suggestions.has(p)),
+    );
+    const reviewedAll = missing.length === 0;
     return (
       <div className="qc-findings">
         <header className="qc-findings-head">
-          <h3>
-            Encontramos {plural(ordered.length, "pieza", "piezas")} para revisar
-          </h3>
-          <p>
-            Todavía no se cambió nada. Para cada problema podés pedirle a la IA
-            que proponga cómo resolverlo, resolverlo a mano en la tabla, o
-            corregir el CSV en Drive y tocar «Actualizar».
-          </p>
+          <div>
+            <h3>
+              {reviewedAll
+                ? `La IA revisó las ${plural(ordered.length, "pieza", "piezas")} y encontró ${plural(kinds.length, "problema", "problemas")}`
+                : `Encontramos ${plural(kinds.length, "problema", "problemas")} en ${plural(ordered.length, "pieza", "piezas")}`}
+            </h3>
+            <p>
+              Todavía no se cambió nada. Cada pieza tiene que encontrar su fila
+              del CSV y, después, esa fila tiene que coincidir con un pedido de
+              la matriz. Elegí por dónde empezar.
+            </p>
+          </div>
+          {hasCsv && !reviewing && missing.length > 0 && (
+            <button
+              type="button"
+              className="qc-button secondary small"
+              disabled={busy}
+              title="La IA propone cómo resolverlas. No cambia nada."
+              onClick={() => void askGemini(missing)}
+            >
+              <Sparkles size={14} aria-hidden />
+              Revisar todo con IA ({missing.length})
+            </button>
+          )}
         </header>
         <ul className="qc-findings-list">
-          {ready!.groups.map((group) => {
-            const pieces = group.pieces.filter((p) => byPiece.has(p));
-            if (!pieces.length) return null;
-            const text = findingText[group.code](pieces.length);
-            const marked = pieces.filter((p) => stateOf(p) === "chosen");
-            const approve = pieces.filter((p) => stateOf(p) === "approve");
-            const excluding = pieces.filter((p) => stateOf(p) === "exclude");
-            const proposals = openProposals(pieces);
-            const running = pieces.filter(
-              (p) => scheduled.has(p) && !suggestions.has(p),
-            );
-            const missing = pieces.filter(isUnreviewed);
-            const left = pieces.filter(
-              (p) => stateOf(p) === "pending" && !proposals.includes(p),
-            );
-            const patterns = patternsOf(pieces);
-            const progress = [
-              marked.length
-                ? plural(
-                    marked.length,
-                    "marcada para aplicar",
-                    "marcadas para aplicar",
-                  )
-                : "",
-              approve.length
-                ? plural(approve.length, "falta aprobar", "faltan aprobar")
-                : "",
-              proposals.length
-                ? plural(
-                    proposals.length,
-                    "con propuesta de la IA",
-                    "con propuesta de la IA",
-                  )
-                : "",
-              running.length ? `La IA está revisando ${running.length}` : "",
-              excluding.length
-                ? plural(excluding.length, "para excluir", "para excluir")
-                : "",
-              left.length && left.length < pieces.length
-                ? plural(left.length, "sin resolver", "sin resolver")
-                : "",
-            ].filter(Boolean);
-            return (
-              <li key={group.code} className="qc-finding">
-                <span className={`qc-finding-count ${tone[group.code]}`}>
-                  {pieces.length}
-                </span>
-                <div className="qc-finding-body">
-                  <strong>{text.title}</strong>
-                  <p>{text.detail}</p>
-                  {progress.length > 0 && (
-                    <p className="qc-finding-progress">
-                      {progress.join(" · ")}
-                    </p>
+          {kinds.map(finding)}
+          {orphans > 0 && (
+            <li className="qc-finding info">
+              <span className="qc-finding-count">{orphans}</span>
+              <div className="qc-finding-body">
+                <strong>
+                  {plural(
+                    orphans,
+                    "fila del CSV no es de ninguna pieza",
+                    "filas del CSV no son de ninguna pieza",
                   )}
-                  {patterns.shown.length > 0 && (
-                    <ul className="qc-finding-patterns">
-                      {patterns.shown.map((pattern) => (
-                        <li key={pattern.key}>
-                          <Sparkles size={13} aria-hidden />
-                          <span>
-                            <b>{pattern.pieces.length}</b> · {pattern.label}
-                          </span>
-                          <button
-                            type="button"
-                            className="qc-link-button"
-                            onClick={() =>
-                              showTable(group.code, pattern.pieces[0])
-                            }
-                          >
-                            Ver
-                          </button>
-                          <button
-                            type="button"
-                            className="qc-button secondary small"
-                            disabled={busy}
-                            onClick={() => acceptProposals(pattern.pieces)}
-                          >
-                            Aceptar {pattern.pieces.length}
-                          </button>
-                        </li>
-                      ))}
-                      {patterns.rest.length > 0 && (
-                        <li>
-                          <Sparkles size={13} aria-hidden />
-                          <span>
-                            {plural(
-                              patterns.rest.length,
-                              "propuesta más, distinta",
-                              "propuestas más, distintas entre sí",
-                            )}
-                          </span>
-                          <button
-                            type="button"
-                            className="qc-link-button"
-                            onClick={() =>
-                              showTable(group.code, patterns.rest[0])
-                            }
-                          >
-                            Ver
-                          </button>
-                        </li>
-                      )}
-                    </ul>
-                  )}
-                </div>
-                <div className="qc-finding-actions">
-                  {proposals.length > 0 && (
-                    <button
-                      type="button"
-                      className="qc-button primary small"
-                      disabled={busy}
-                      title="Las marca para aplicar. Nada se escribe en el CSV hasta que confirmes."
-                      onClick={() => acceptProposals(proposals)}
-                    >
-                      <Check size={14} aria-hidden />
-                      Aceptar{" "}
-                      {proposals.length === 1
-                        ? "la propuesta"
-                        : `las ${proposals.length} propuestas`}
-                    </button>
-                  )}
-                  {hasCsv && !reviewing && (
-                    <button
-                      type="button"
-                      className={`qc-button small ${missing.length ? "secondary" : "ghost"}`}
-                      disabled={busy}
-                      title="La IA propone cómo resolverlas. No cambia nada."
-                      onClick={() => void askGemini(pieces)}
-                    >
-                      <Sparkles size={14} aria-hidden />
-                      {missing.length
-                        ? `Arreglar con IA (${missing.length})`
-                        : "Volver a revisar con IA"}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={`qc-button small ${proposals.length ? "ghost" : "primary"}`}
-                    onClick={() => showTable(group.code)}
-                  >
-                    Resolver en la tabla
-                    <ArrowRight size={14} aria-hidden />
-                  </button>
-                </div>
-              </li>
-            );
-          })}
+                </strong>
+                <p>
+                  {withoutRow
+                    ? "Suelen ser las filas de las piezas cuyo nombre está escrito distinto: se resuelven al corregirlos. Las que queden pueden ser una pieza que falta en la carpeta o una fila de más."
+                    : "Puede faltar una pieza en la carpeta o sobrar una fila en el CSV. Es un aviso: no bloquea el análisis."}
+                </p>
+              </div>
+              <div className="qc-finding-actions">
+                <button
+                  type="button"
+                  className="qc-button ghost small"
+                  onClick={() => setScreen("orphans")}
+                >
+                  Ver las filas
+                  <ArrowRight size={14} aria-hidden />
+                </button>
+              </div>
+            </li>
+          )}
         </ul>
         <div className="qc-findings-foot">
           <p className="qc-mapping-note">
             ¿Lo corregiste directamente en el CSV de Drive? Tocá «Actualizar» y
             los hallazgos se vuelven a calcular.
           </p>
-          {othersLinks()}
+          {othersLinks(false)}
         </div>
       </div>
     );
@@ -2431,12 +2726,11 @@ export function MappingPanel({
       return <span className="qc-tag danger">La IA no pudo</span>;
     if (suggestion?.outdated)
       return <span className="qc-tag warn">IA: desactualizada</span>;
-    if (suggestion?.source === "ai")
-      return (
-        <span className="qc-tag ai">
-          <Sparkles size={11} aria-hidden /> Revisada por IA
-        </span>
-      );
+    const kind = kindOf(piece);
+    if (kind === "repeated" || kind === "taken")
+      return <span className="qc-tag warn">Elegir la fila</span>;
+    if (kind === "norow")
+      return <span className="qc-tag danger">Sin fila</span>;
     return (
       <span className="qc-tag">
         <CircleDashed size={11} aria-hidden /> Pendiente
@@ -2448,28 +2742,59 @@ export function MappingPanel({
   function idCell(problem: Problem) {
     const piece = problem.piece;
     const state = stateOf(piece);
+    const name = (
+      <code>
+        <Name text={stem(piece)} />
+      </code>
+    );
     if (problem.status === "csv_missing") {
       const row = shownRow(problem);
-      if (!row)
+      if (row)
         return (
-          <td className="qc-cell-id">
-            <code>
-              <Name text={stem(piece)} />
-            </code>
+          <td
+            className={`qc-cell-id ${state === "chosen" ? "change" : "proposal"}`}
+          >
+            <CellChange before={row.id} after={stem(piece)} mono />
             <span className="qc-cell-why">
-              <span className="qc-tag danger">No está en el CSV</span>
+              {state === "chosen"
+                ? "Se corrige para que coincida con la pieza."
+                : "La IA propone corregirlo para que coincida con la pieza."}
             </span>
           </td>
         );
+      const kind = kindOf(piece);
+      const suggestion = suggestions.get(piece);
+      const [tag, tone, why] =
+        kind === "repeated"
+          ? [
+              "Filas repetidas en el CSV",
+              "warn",
+              `Las líneas ${repeatedLines(piece).join(", ")} tienen el mismo ID_PIEZA${suggestion?.rejectedKind === "repeated" ? " y los mismos datos" : ""}: elegí cuál es la de esta pieza.`,
+            ]
+          : kind === "taken"
+            ? [
+                "Su fila ya es de otra pieza",
+                "warn",
+                suggestion?.rejected ?? "Elegí otra fila.",
+              ]
+            : kind === "norow"
+              ? [
+                  "No hay fila en el CSV",
+                  "danger",
+                  "La IA no encontró ninguna fila para esta pieza. Agregala en Drive, elegila a mano o excluí la pieza.",
+                ]
+              : [
+                  "Sin coincidencia en el CSV",
+                  "",
+                  suggestion?.failed
+                    ? "La IA no pudo revisarla. Volvé a intentarlo o elegí la fila a mano."
+                    : "Ningún ID_PIEZA es igual a su nombre. Buscala con IA o elegí la fila a mano.",
+                ];
       return (
-        <td
-          className={`qc-cell-id ${state === "chosen" ? "change" : "proposal"}`}
-        >
-          <CellChange before={row.id} after={stem(piece)} mono />
+        <td className="qc-cell-id">
+          {name}
           <span className="qc-cell-why">
-            {state === "chosen"
-              ? "Se corrige para que coincida con la pieza."
-              : "La IA propone corregirlo para que coincida con la pieza."}
+            <span className={`qc-tag ${tone}`}>{tag}</span> {why}
           </span>
         </td>
       );
@@ -2478,12 +2803,10 @@ export function MappingPanel({
       const kept = choices[piece]?.csvLine;
       return (
         <td className={`qc-cell-id${kept !== undefined ? " change" : ""}`}>
-          <code>
-            <Name text={stem(piece)} />
-          </code>
+          {name}
           <span className="qc-cell-why">
             <span className="qc-tag warn">
-              En {problem.csvLines?.length ?? 0} filas
+              Repetido en {problem.csvLines?.length ?? 0} filas
             </span>{" "}
             {kept !== undefined
               ? `Queda solo en la línea ${kept}.`
@@ -2492,19 +2815,16 @@ export function MappingPanel({
         </td>
       );
     }
-    return (
-      <td className="qc-cell-id">
-        <code>
-          <Name text={stem(piece)} />
-        </code>
-      </td>
-    );
+    return <td className="qc-cell-id">{name}</td>;
   }
 
   /** An identity cell: equal, different from the matrix, or changed to the matrix value. */
   function identityCell(problem: Problem, column: string) {
     const order = shownOrder(problem);
-    const difference = order?.differences.find((d) => d.column === column);
+    const future = futureDifferences(problem.piece);
+    const difference = (order?.differences ?? future)?.find(
+      (d) => d.column === column,
+    );
     const value = valueOf(valuesOf(problem), column);
     if (!difference)
       return (
@@ -2513,7 +2833,7 @@ export function MappingPanel({
         </td>
       );
     const choice = choices[problem.piece];
-    if (choice?.order === order!.row && choice.mode === "csv")
+    if (order && choice?.order === order.row && choice.mode === "csv")
       return (
         <td key={column} className="change">
           <CellChange
@@ -2527,6 +2847,7 @@ export function MappingPanel({
         <span>{difference.csvValue || "(vacío)"}</span>
         <span className="qc-cell-why">
           No coincide: la matriz dice «{difference.matrixValue}»
+          {!order && ". Se decide después de aplicar el nombre."}
         </span>
       </td>
     );
@@ -2534,9 +2855,9 @@ export function MappingPanel({
 
   /** The table of the CSV: one row per piece to solve; its decision opens under it. */
   function tableScreen() {
-    const counts = ready!.groups.map((g) => ({
-      code: g.code,
-      count: g.pieces.filter((p) => byPiece.has(p)).length,
+    const counts = kindOrder.map((kind) => ({
+      kind,
+      count: piecesOf(kind).length,
     }));
     const missing = visible.filter(isUnreviewed);
     const proposals = openProposals(visible);
@@ -2552,15 +2873,15 @@ export function MappingPanel({
             >
               Todas <b>{ordered.length}</b>
             </button>
-            {counts.map(({ code, count }) =>
+            {counts.map(({ kind, count }) =>
               count ? (
                 <button
-                  key={code}
+                  key={kind}
                   type="button"
-                  aria-pressed={filter === code}
-                  onClick={() => setFilter(code)}
+                  aria-pressed={filter === kind}
+                  onClick={() => setFilter(kind)}
                 >
-                  {filterName[code]} <b>{count}</b>
+                  {kindName[kind]} <b>{count}</b>
                 </button>
               ) : null,
             )}
@@ -2648,7 +2969,8 @@ export function MappingPanel({
                 const date = shortDate(valueOf(values, "SLOT_FECHA"));
                 const lines =
                   problem.status === "csv_missing"
-                    ? shownRow(problem)?.csvLine
+                    ? (shownRow(problem)?.csvLine ??
+                      (repeatedLines(piece).join(", ") || undefined))
                     : problem.csvLines?.join(", ");
                 const toggle = () => setOpen(isOpen ? undefined : piece);
                 return (

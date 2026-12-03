@@ -4,6 +4,7 @@ import { normalize, pieceKey } from "./normalize";
 import {
   csvTable,
   productionByPiece,
+  productionFields,
   type ProductionFields,
 } from "./productionCsv";
 import {
@@ -90,6 +91,16 @@ export type FreeRow = {
   csvLine: number;
   id: string;
   values: ColumnValue[];
+  /**
+   * How the row compares with the matrix, before it is any piece's row: the team sees that,
+   * once its ID is corrected, it will still differ from the matrix («POST» / «Post Estático»).
+   */
+  matrix?: {
+    status: "linked" | "missing" | "ambiguous";
+    /** The most similar order and the columns in which it differs (`missing`). */
+    order?: string;
+    differences?: Equivalence[];
+  };
 };
 export type MappingGroup = {
   code: MappingProblem["status"];
@@ -266,6 +277,25 @@ const groupText: Record<
   }),
 };
 
+/** How a free row compares with the matrix, as if it were the row of a piece with its ID. */
+function rowMatrix(
+  matrix: Matrix,
+  id: string,
+  key: string,
+  values: Record<string, string>,
+  overrides: LinkOverride[],
+): NonNullable<FreeRow["matrix"]> {
+  const fields = productionFields(values);
+  const own = overrides.filter((o) => !o.pieceKey || o.pieceKey === key);
+  const link = linkOrders(matrix, id, fields, own);
+  if (link.byDate || link.rows.length === 1) return { status: "linked" };
+  if (link.rows.length) return { status: "ambiguous" };
+  const [best] = orderCandidates(matrix, fields, own, 1);
+  return best
+    ? { status: "missing", order: best.row, differences: best.differences }
+    : { status: "missing" };
+}
+
 /** Mapping of the pieces folder against the CSV and the matrix. Pure; nothing is written. */
 export function mappingReport({
   images,
@@ -357,10 +387,13 @@ export function mappingReport({
       .slice(0, MAX_LISTED),
     freeRows: freeRows(rows, imageKeys)
       .slice(0, MAX_LISTED)
-      .map(({ csvLine, id, values }) => ({
+      .map(({ csvLine, id, key, values }) => ({
         csvLine,
         id,
         values: rowSummary(values),
+        ...(matrix && id
+          ? { matrix: rowMatrix(matrix, id, key, values, overrides) }
+          : {}),
       })),
   };
 }

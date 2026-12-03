@@ -113,22 +113,30 @@ export function productionByPiece(
       continue;
     }
     originals.set(key, values);
-    const size = (value?: string) =>
-      /^\d+$/.test(value ?? "") ? Number(value) : 0;
-    result[key] = {
-      product: values.TXT_PRODUCTO ?? "",
-      price: values.TXT_PRECIO ?? "",
-      ctaAsset: values.SLOT_CTA ?? "",
-      dateAsset: values.SLOT_FECHA ?? "",
-      campaign: values["CAMPAÑA"] ?? "",
-      phase: values.FASE ?? "",
-      channel: values.CANAL ?? "",
-      platform: values.MEDIO_PLATAFORMA ?? "",
-      format: values.FORMATO_TIPO?.toUpperCase() ?? "",
-      width: size(values.ANCHO_PX),
-      height: size(values.ALTO_PX),
-      csvLine: row.line,
-    };
+    result[key] = productionFields(values, row.line);
   }
   return result;
+}
+
+/** The production fields of one row of the CSV, by column name. */
+export function productionFields(
+  values: Record<string, string>,
+  csvLine?: number,
+): ProductionFields {
+  const size = (value?: string) =>
+    /^\d+$/.test(value ?? "") ? Number(value) : 0;
+  return {
+    product: values.TXT_PRODUCTO ?? "",
+    price: values.TXT_PRECIO ?? "",
+    ctaAsset: values.SLOT_CTA ?? "",
+    dateAsset: values.SLOT_FECHA ?? "",
+    campaign: values["CAMPAÑA"] ?? "",
+    phase: values.FASE ?? "",
+    channel: values.CANAL ?? "",
+    platform: values.MEDIO_PLATAFORMA ?? "",
+    format: values.FORMATO_TIPO?.toUpperCase() ?? "",
+    width: size(values.ANCHO_PX),
+    height: size(values.ALTO_PX),
+    ...(csvLine !== undefined ? { csvLine } : {}),
+  };
 }

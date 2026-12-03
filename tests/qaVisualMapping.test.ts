@@ -254,6 +254,31 @@ test("names are compared exactly: there are no hidden rules for words or prefixe
     "FECHAS_MIERCOLES25.ai",
   );
   assertConvexKeys(report);
+  // Before it is any piece's row, each row already says whether it matches the matrix.
+  assert.deepEqual(
+    report.freeRows.map((r) => [
+      r.csvLine,
+      r.matrix?.status,
+      r.matrix?.differences?.map((d) => `${d.csvValue} / ${d.matrixValue}`),
+    ]),
+    [
+      [2, "missing", ["POST / Post Estático"]],
+      [3, "missing", ["POST / Post Estático"]],
+      [4, "missing", ["STORY / Stories Estática"]],
+      [5, "missing", ["POST / Post Estático"]],
+    ],
+  );
+  // With the equivalence approved, the same rows are already linked.
+  const same = mappingReport({
+    images,
+    csvText: csv,
+    matrix,
+    overrides: [postEquivalence],
+  });
+  assert.deepEqual(
+    same.freeRows.map((r) => r.matrix?.status),
+    ["linked", "linked", "missing", "linked"],
+  );
   assert.equal(report.orphanRows.length, 4);
   assert.equal("proposals" in report, false);
   assert.equal("hints" in report, false);

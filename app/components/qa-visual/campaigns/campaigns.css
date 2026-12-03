@@ -2644,3 +2644,34 @@ html.dark .qa-campaigns .qc-segmented button[aria-checked="true"] {
     text-align: left;
   }
 }
+.qa-campaigns .qc-findings-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+.qa-campaigns .qc-findings-head > .qc-button {
+  flex-shrink: 0;
+}
+.qa-campaigns .qc-finding-count.primary {
+  color: var(--qc-primary);
+}
+.qa-campaigns .qc-finding.info {
+  background: var(--qc-background);
+}
+.qa-campaigns .qc-finding.info .qc-finding-count {
+  color: var(--qc-muted);
+}
+.qa-campaigns .qc-finding-patterns .qc-finding-line-count {
+  min-width: 22px;
+  color: var(--qc-primary);
+  font-variant-numeric: tabular-nums;
+}
+.qa-campaigns .qc-finding-patterns .qc-finding-more {
+  background: transparent;
+  color: var(--qc-muted);
+  padding: 2px 10px;
+}
+.qa-campaigns .qc-finding-actions > span {
+  display: contents;
+}
