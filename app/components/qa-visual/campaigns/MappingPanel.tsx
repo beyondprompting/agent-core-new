@@ -34,6 +34,7 @@ import {
   Sparkles,
   Square,
   Undo2,
+  X,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -44,7 +45,7 @@ import {
   rankRows,
 } from "@/convex/qaVisual/model/similarity";
 import type { FolderInspection, SourceSelection } from "./FolderChecklist";
-import { CellChange, InlineChange, ValueChange } from "./ValueChange";
+import { CellChange, ValueChange } from "./ValueChange";
 import { diffSummary, diffText } from "@/app/lib/qa-visual/text-diff";
 
 type Mapping = NonNullable<
@@ -107,12 +108,6 @@ const columnName: Record<string, string> = {
 /** «FECHAS_HOY.ai» → «HOY»: the date slot as the team says it. */
 const shortDate = (slot: string) =>
   slot.replace(/^FECHAS?_/i, "").replace(/\.ai$/i, "");
-const statusName: Record<Problem["status"], string> = {
-  csv_missing: "Sin fila en el CSV",
-  csv_duplicate: "Nombre repetido en el CSV",
-  matrix_missing: "Sin pedido en la matriz",
-  matrix_ambiguous: "Varios pedidos posibles",
-};
 
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 /** Row and order values arrive as a list: Convex field names cannot be «CAMPAÑA». */
@@ -413,7 +408,7 @@ export function MappingPanel({
   const [screen, setScreen] = useState<Screen>("summary");
   const [filter, setFilter] = useState<Filter>("all");
   // The piece of the table whose decision is open, under its row.
-  const [open, setOpen] = useState<string>();
+  const [open, setOpen] = useState<{ piece: string; cell: string }>();
   const [query, setQuery] = useState("");
   // Search and «Ver todas» of the rows offered to one piece.
   const [picker, setPicker] = useState({ piece: "", text: "", all: false });
@@ -421,7 +416,7 @@ export function MappingPanel({
   const tableRows = useRef(new Map<string, HTMLTableRowElement>());
   useEffect(() => {
     if (screen === "table" && open)
-      tableRows.current.get(open)?.scrollIntoView({ block: "nearest" });
+      tableRows.current.get(open.piece)?.scrollIntoView({ block: "nearest" });
   }, [screen, open]);
   const ready = mapping.status === "ready" ? mapping : undefined;
   // Runs, answers and choices belong to the campaign and its sources, not to a Drive version
@@ -924,16 +919,18 @@ export function MappingPanel({
   const showTable = (next: Filter, piece?: string) => {
     setFilter(next);
     setQuery("");
-    setOpen(piece);
+    // From a finding about the matrix, the cell of the matrix; otherwise the piece's cell.
+    const problem = piece ? byPiece.get(piece) : undefined;
+    const cell =
+      problem && next === "matrix"
+        ? ((shownOrder(problem)?.differences ??
+            futureDifferences(problem.piece))?.[0]?.column ??
+          primaryCell(problem))
+        : problem
+          ? primaryCell(problem)
+          : "id";
+    setOpen(piece ? { piece, cell } : undefined);
     setScreen("table");
-  };
-  /** The next piece still pending after `piece`, in the order of the table. */
-  const nextPendingAfter = (piece: string) => {
-    const list = sorted.includes(piece) ? sorted : ordered;
-    const at = list.indexOf(piece);
-    return [...list.slice(at + 1), ...list.slice(0, at)].find(
-      (p) => p !== piece && stateOf(p) === "pending",
-    );
   };
 
   const toggleChosen = (piece: string, on: boolean) =>
@@ -1030,438 +1027,6 @@ export function MappingPanel({
     );
   }
 
-  /** «¿Cuál es la fila de esta pieza?»: one suggested row and the others on demand. */
-  function rowSection(problem: Problem, choice: Choice) {
-    const pieceSet = new Set(words(stem(problem.piece)));
-    const ranked = rankRows(
-      { name: problem.piece, width: problem.width, height: problem.height },
-      ready!.freeRows,
-      rowSize,
-    );
-    if (!ranked.length)
-      return (
-        <div className="qc-callout warning">
-          <AlertCircle size={16} aria-hidden />
-          <p>
-            No quedan filas libres en el CSV. Agregá la fila de esta pieza en
-            Drive y tocá «Actualizar», o excluila.
-          </p>
-        </div>
-      );
-    const picked = ranked.find(({ row }) => row.csvLine === choice.csvLine);
-    if (picked)
-      return (
-        <div className="qc-done">
-          <CircleCheck size={18} aria-hidden />
-          <div>
-            <div className="qc-done-head">
-              <strong>Línea {picked.row.csvLine} del CSV</strong>
-              {rowFacts(problem, picked.row)}
-              {geminiTag(problem, choice)}
-            </div>
-            <ValueChange
-              label="Se corrige su ID_PIEZA"
-              before={picked.row.id}
-              after={stem(problem.piece)}
-              mono
-            />
-          </div>
-          <button
-            type="button"
-            className="qc-link-button"
-            disabled={busy}
-            onClick={() => choose(problem.piece, undefined)}
-          >
-            Cambiar
-          </button>
-        </div>
-      );
-    const takenBy = (row: Row) => {
-      const owner = takenLines.get(row.csvLine);
-      return owner && owner !== problem.piece ? owner : undefined;
-    };
-    const suggestion = suggestions.get(problem.piece);
-    const proposed =
-      suggestion?.source === "ai" && !suggestion.outdated
-        ? suggestion.csvLine
-        : undefined;
-    const best =
-      ranked.find(({ row }) => row.csvLine === proposed && !takenBy(row)) ??
-      ranked.find(({ row }) => !takenBy(row));
-    const byGemini = best !== undefined && best.row.csvLine === proposed;
-    // Free rows with the same ID as the best one: nothing in the name tells them apart, so
-    // the panel shows them together and the team chooses.
-    const ties = best
-      ? ranked.filter(
-          (item) =>
-            !takenBy(item.row) &&
-            fold(item.row.id) === fold(best.row.id) &&
-            item.score === best.score,
-        )
-      : [];
-    const tied = ties.length > 1;
-    const own = picker.piece === problem.piece;
-    const open = own && picker.all;
-    const search = fold((own ? picker.text : "").trim());
-    const others = ranked
-      .filter((item) => item !== best && !(tied && ties.includes(item)))
-      .filter(
-        ({ row }) =>
-          !search ||
-          fold(
-            [`${row.csvLine}`, row.id, ...row.values.map((v) => v.value)].join(
-              " ",
-            ),
-          ).includes(search),
-      );
-    return (
-      <section className="qc-detail-section">
-        <h4 className="qc-question">
-          ¿Cuál es la fila de esta pieza en el CSV?
-        </h4>
-        {best && tied && (
-          <div className="qc-suggest">
-            <div className="qc-suggest-head">
-              <span className="qc-tag warn">Mismo ID_PIEZA</span>
-              <b>
-                Líneas{" "}
-                {ties
-                  .map(({ row }) => row.csvLine)
-                  .join(", ")
-                  .replace(/, (\d+)$/, " y $1")}
-              </b>
-            </div>
-            <p className="qc-mapping-note">
-              {ties.length === 2 ? "Las dos filas" : `Las ${ties.length} filas`}{" "}
-              tienen el mismo ID_PIEZA
-              {sameRows(ties.map((t) => t.row))
-                ? " y los mismos datos: nada indica cuál es la de esta pieza. Elegila vos. Si corresponden a fechas o versiones distintas, completalo en el CSV en Drive y tocá «Actualizar»."
-                : ". Elegí la que corresponde a esta pieza según los datos en los que difieren."}
-            </p>
-            <ValueChange
-              label="Su ID_PIEZA quedaría así"
-              before={best.row.id}
-              after={stem(problem.piece)}
-              mono
-            />
-            <ul className="qc-picks qc-tie-rows">
-              {ties.map(({ row }) => (
-                <li key={row.csvLine}>
-                  <div>
-                    <span className="qc-pick-title">
-                      <b>Línea {row.csvLine}</b>
-                      {rowFacts(problem, row)}
-                    </span>
-                    {rowDifferences(
-                      row,
-                      ties.map((t) => t.row),
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className="qc-button secondary small"
-                    disabled={busy}
-                    onClick={() =>
-                      choose(problem.piece, { csvLine: row.csvLine })
-                    }
-                  >
-                    Usar la línea {row.csvLine}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {!open && ranked.length > ties.length && (
-              <button
-                type="button"
-                className="qc-link-button"
-                onClick={() =>
-                  setPicker({ piece: problem.piece, text: "", all: true })
-                }
-              >
-                Ninguna: ver otras filas ({ranked.length - ties.length})
-              </button>
-            )}
-          </div>
-        )}
-        {best && !tied && (
-          <div className="qc-suggest">
-            <div className="qc-suggest-head">
-              {byGemini ? (
-                <span className="qc-tag ai" title={suggestion?.explanation}>
-                  <Sparkles size={11} aria-hidden />
-                  Propuesta de la IA
-                </span>
-              ) : (
-                <span className="qc-tag">La más parecida</span>
-              )}
-              <b>Línea {best.row.csvLine}</b>
-              {rowFacts(problem, best.row)}
-            </div>
-            <ValueChange
-              label="Su ID_PIEZA quedaría así"
-              before={best.row.id}
-              after={stem(problem.piece)}
-              mono
-            />
-            <div className="qc-suggest-actions">
-              <button
-                type="button"
-                className="qc-button primary small"
-                disabled={busy}
-                onClick={() =>
-                  choose(problem.piece, { csvLine: best.row.csvLine })
-                }
-              >
-                <Check size={14} aria-hidden />
-                Usar esta fila y corregir su ID
-              </button>
-              {!open && ranked.length > 1 && (
-                <button
-                  type="button"
-                  className="qc-link-button"
-                  onClick={() =>
-                    setPicker({ piece: problem.piece, text: "", all: true })
-                  }
-                >
-                  No es esta: ver otras filas ({ranked.length - 1})
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-        {(open || !best) && (
-          <div className="qc-more">
-            <label className="qc-search">
-              <Search size={14} aria-hidden />
-              <input
-                type="search"
-                value={own ? picker.text : ""}
-                placeholder="Buscar por nombre, línea o formato"
-                aria-label="Buscar una fila del CSV"
-                onChange={(event) =>
-                  setPicker({
-                    piece: problem.piece,
-                    text: event.target.value,
-                    all: true,
-                  })
-                }
-              />
-            </label>
-            <ul className="qc-picks">
-              {others.map(({ row }) => {
-                const owner = takenBy(row);
-                return (
-                  <li key={row.csvLine}>
-                    <div>
-                      <span className="qc-pick-title">
-                        <b>Línea {row.csvLine}</b>
-                        {rowFacts(problem, row)}
-                      </span>
-                      <code className="qc-option-id">
-                        <Name text={row.id || "(sin ID)"} other={pieceSet} />
-                      </code>
-                    </div>
-                    <button
-                      type="button"
-                      className="qc-button secondary small"
-                      disabled={busy || Boolean(owner)}
-                      title={owner ? `Elegida para ${owner}` : undefined}
-                      onClick={() =>
-                        choose(problem.piece, { csvLine: row.csvLine })
-                      }
-                    >
-                      {owner ? "En uso" : "Usar"}
-                    </button>
-                  </li>
-                );
-              })}
-              {!others.length && (
-                <li className="qc-mapping-note">
-                  Ninguna fila coincide con la búsqueda.
-                </li>
-              )}
-            </ul>
-          </div>
-        )}
-      </section>
-    );
-  }
-
-  /**
-   * The name of the piece is the ID of several rows with different data. The team chooses
-   * which one is the piece's row; the others lose the ID (their data stays) so they can be
-   * chosen for other pieces. Nothing is decided by the panel.
-   */
-  function duplicateSection(problem: Problem, choice: Choice) {
-    const lines = problem.csvLines ?? [];
-    const rows = lines.flatMap((line) => {
-      const row = ready!.freeRows.find((r) => r.csvLine === line);
-      return row ? [row] : [];
-    });
-    const ownerOf = (line: number) => {
-      const owner = takenLines.get(line);
-      return owner && owner !== problem.piece ? owner : undefined;
-    };
-    const kept = rows.find((row) => row.csvLine === choice.csvLine);
-    if (kept)
-      return (
-        <div className="qc-done">
-          <CircleCheck size={18} aria-hidden />
-          <div>
-            <div className="qc-done-head">
-              <strong>Línea {kept.csvLine} del CSV</strong>
-              {rowFacts(problem, kept)}
-            </div>
-            <ul className="qc-diffs">
-              {rows
-                .filter((row) => row !== kept)
-                .map((row) => {
-                  const owner = ownerOf(row.csvLine);
-                  return (
-                    <li key={row.csvLine}>
-                      <b>Línea {row.csvLine}</b>
-                      {owner ? (
-                        <span>
-                          pasa a ser la fila de{" "}
-                          <code>
-                            <Name text={stem(owner)} />
-                          </code>
-                        </span>
-                      ) : (
-                        <span>
-                          se le quita el ID_PIEZA; sus datos quedan para otra
-                          pieza
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-            </ul>
-          </div>
-          <button
-            type="button"
-            className="qc-link-button"
-            disabled={busy}
-            onClick={() => choose(problem.piece, undefined)}
-          >
-            Cambiar
-          </button>
-        </div>
-      );
-    return (
-      <section className="qc-detail-section">
-        <h4 className="qc-question">
-          ¿Cuál de estas filas es la de esta pieza?
-        </h4>
-        <div className="qc-suggest">
-          <p className="qc-mapping-note">
-            Las {rows.length} filas tienen este nombre en ID_PIEZA pero datos
-            distintos, así que no se sabe contra cuál revisar la pieza. La que
-            elijas queda con el ID; a las otras se les quita el ID_PIEZA (el
-            resto de sus datos no cambia) y las podés elegir para otras piezas.
-          </p>
-          <ul className="qc-picks qc-tie-rows">
-            {rows.map((row) => {
-              const owner = ownerOf(row.csvLine);
-              return (
-                <li key={row.csvLine}>
-                  <div>
-                    <span className="qc-pick-title">
-                      <b>Línea {row.csvLine}</b>
-                      {rowFacts(problem, row)}
-                    </span>
-                    {rowDifferences(row, rows)}
-                  </div>
-                  <button
-                    type="button"
-                    className="qc-button secondary small"
-                    disabled={busy || Boolean(owner)}
-                    title={owner ? `Elegida para ${owner}` : undefined}
-                    onClick={() =>
-                      choose(problem.piece, { csvLine: row.csvLine })
-                    }
-                  >
-                    {owner ? "En uso" : `Usar la línea ${row.csvLine}`}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      </section>
-    );
-  }
-
-  /**
-   * The differences of an order with the CSV row. `compare`: what each file says, side by
-   * side; `fix`: the CSV value that is replaced by the matrix value.
-   */
-  function differenceList(order: Candidate, mode: "compare" | "fix") {
-    if (mode === "fix")
-      return (
-        <ul className="qc-diffs">
-          {order.differences.map((d) => (
-            <li key={d.column}>
-              <b>{columnName[d.column] ?? d.column}</b>
-              <InlineChange before={d.csvValue} after={d.matrixValue} />
-            </li>
-          ))}
-        </ul>
-      );
-    return (
-      <table className="qc-diff-table">
-        <thead>
-          <tr>
-            <th scope="col">
-              <span className="qc-sr-only">Columna</span>
-            </th>
-            <th scope="col">En el CSV</th>
-            <th scope="col">En la matriz</th>
-          </tr>
-        </thead>
-        <tbody>
-          {order.differences.map((d) => (
-            <tr key={d.column}>
-              <th scope="row">{columnName[d.column] ?? d.column}</th>
-              <td>
-                <span className="qc-diff-csv">{d.csvValue || "(vacío)"}</span>
-              </td>
-              <td>
-                <span className="qc-diff-matrix">{d.matrixValue}</span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    );
-  }
-
-  /** The piece's choice is the change Gemini proposed: the change itself explains it. */
-  function acceptsGemini(problem: Problem, choice: Choice | undefined) {
-    const suggestion = suggestions.get(problem.piece);
-    if (!suggestion?.hasEdits || !choice) return false;
-    if (choice.csvLine !== undefined)
-      return suggestion.csvLine === choice.csvLine;
-    return choice.mode === "csv" && suggestion.order === choice.order;
-  }
-
-  /** «Gemini» on a choice that is Gemini's proposal; its explanation on hover. */
-  function geminiTag(problem: Problem, choice: Choice) {
-    const suggestion = suggestions.get(problem.piece);
-    if (
-      !suggestion ||
-      suggestion.source !== "ai" ||
-      !acceptsGemini(problem, choice)
-    )
-      return null;
-    return (
-      <span className="qc-tag ai" title={suggestion.explanation}>
-        <Sparkles size={11} aria-hidden />
-        IA
-      </span>
-    );
-  }
-
   /** Pieces whose order differs from the matrix in the same values as `order`. */
   function sameDifference(order: Candidate) {
     const key = (d: Candidate["differences"][number]) =>
@@ -1477,398 +1042,536 @@ export function MappingPanel({
     ).length;
   }
 
-  /**
-   * The CSV row and the order of the matrix do not say the same. Three ways out: they say
-   * the same (for every piece of this campaign or only this one; the CSV is not changed),
-   * change the CSV to the matrix value, or choose another order. The matrix never changes.
-   */
-  function orderSection(problem: Problem, choice: Choice) {
-    const candidates = problem.candidates ?? [];
-    const suggestion = suggestions.get(problem.piece);
-    const line = problem.csvLines?.[0];
-    if (!candidates.length)
-      return (
-        <div className="qc-callout warning">
-          <AlertCircle size={16} aria-hidden />
-          <p>
-            Ningún pedido de la matriz se parece a esta fila. Revisala en Drive
-            y tocá «Actualizar», o excluí la pieza.
-          </p>
-        </div>
-      );
-    const order =
-      candidates.find((c) => c.row === choice.order) ??
-      candidates.find((c) => c.row === suggestion?.order) ??
-      candidates[0];
-    const own = picker.piece === problem.piece;
-    const listing = own && picker.all;
-    const mode = choice.order === order.row ? choice.mode : undefined;
-    const scope = choice.scope ?? "campaign";
-    const shared = sameDifference(order);
-    const values = order.differences
-      .map((d) => `«${d.matrixValue}»`)
-      .join(" y ");
-    return (
-      <section className="qc-detail-section">
-        <h4 className="qc-question">El CSV y la matriz no dicen lo mismo</h4>
-        <div className="qc-suggest">
-          <div className="qc-suggest-head">
-            {order.row === suggestion?.order && suggestion.source === "ai" ? (
-              <span className="qc-tag ai" title={suggestion.explanation}>
-                <Sparkles size={11} aria-hidden />
-                Pedido propuesto por la IA
-              </span>
-            ) : (
-              <span className="qc-tag">
-                {choice.order === order.row
-                  ? "Pedido elegido"
-                  : "Pedido más parecido"}
-              </span>
-            )}
-            <b>Fila {order.row} de la matriz</b>
-            {orderFacts(problem, order)}
-          </div>
-          {differenceList(order, "compare")}
-          <div className="qc-ways" role="radiogroup" aria-label="Qué hacer">
-            <div className={`qc-way${mode === "same" ? " on" : ""}`}>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={mode === "same"}
-                disabled={busy}
-                onClick={() =>
-                  choose(problem.piece, {
-                    order: order.row,
-                    mode: "same",
-                    scope,
-                  })
-                }
-              >
-                <span className="qc-way-dot" aria-hidden />
-                <span>
-                  <b>Son lo mismo</b>
-                  <small>
-                    El CSV no se cambia: los valores se toman como iguales, solo
-                    en esta campaña.
-                  </small>
-                </span>
-              </button>
-              {mode === "same" && (
-                <div className="qc-way-more">
-                  <div
-                    className="qc-segmented"
-                    role="radiogroup"
-                    aria-label="Para qué piezas"
-                  >
-                    {(
-                      [
-                        [
-                          "campaign",
-                          shared > 1
-                            ? `Toda esta campaña (${shared} piezas)`
-                            : "Toda esta campaña",
-                        ],
-                        ["piece", "Solo esta pieza"],
-                      ] as const
-                    ).map(([value, label]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        role="radio"
-                        aria-checked={scope === value}
-                        disabled={locked}
-                        onClick={() =>
-                          choose(problem.piece, { ...choice, scope: value })
-                        }
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    className="qc-button primary small"
-                    disabled={locked}
-                    onClick={() => void approveSame(problem, choice)}
-                  >
-                    {pending === "approve" ? (
-                      <LoaderCircle size={14} className="qc-spin" aria-hidden />
-                    ) : (
-                      <Check size={14} aria-hidden />
-                    )}
-                    Aprobar
-                  </button>
-                </div>
-              )}
-            </div>
-            <div className={`qc-way${mode === "csv" ? " on" : ""}`}>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={mode === "csv"}
-                disabled={busy}
-                onClick={() =>
-                  choose(
-                    problem.piece,
-                    mode === "csv"
-                      ? { order: order.row }
-                      : { order: order.row, mode: "csv" },
-                  )
-                }
-              >
-                <span className="qc-way-dot" aria-hidden />
-                <span>
-                  <b>Cambiar el CSV a {values}</b>
-                  <small>
-                    Se escribe en la línea {line} del CSV cuando apliques los
-                    cambios. La matriz del cliente nunca se modifica.
-                  </small>
-                </span>
-              </button>
-              {mode === "csv" && (
-                <div className="qc-way-more">
-                  {differenceList(order, "fix")}
-                </div>
-              )}
-            </div>
-            {candidates.length > 1 && (
-              <div className={`qc-way${listing ? " on" : ""}`}>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={listing}
-                  onClick={() =>
-                    setPicker({
-                      piece: problem.piece,
-                      text: "",
-                      all: !listing,
-                    })
-                  }
-                >
-                  <span className="qc-way-dot" aria-hidden />
-                  <span>
-                    <b>No es este pedido</b>
-                    <small>
-                      Elegir otro pedido de la matriz ({candidates.length - 1}).
-                    </small>
-                  </span>
-                </button>
-                {listing && (
-                  <ul className="qc-picks qc-way-more">
-                    {candidates
-                      .filter((c) => c !== order)
-                      .map((candidate) => (
-                        <li key={candidate.row}>
-                          <div>
-                            <span className="qc-pick-title">
-                              <b>Fila {candidate.row}</b>
-                              {orderFacts(problem, candidate)}
-                            </span>
-                            <span className="qc-mapping-note">
-                              Distinto en{" "}
-                              {candidate.differences
-                                .map((d) => columnName[d.column] ?? d.column)
-                                .join(" y ")}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="qc-button secondary small"
-                            disabled={busy}
-                            onClick={() => {
-                              choose(problem.piece, { order: candidate.row });
-                              setPicker({
-                                piece: problem.piece,
-                                text: "",
-                                all: false,
-                              });
-                            }}
-                          >
-                            Elegir
-                          </button>
-                        </li>
-                      ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-    );
+  /** The cell whose panel opens from the whole row: where the problem of the piece is. */
+  function primaryCell(problem: Problem) {
+    if (problem.status === "matrix_missing")
+      return shownOrder(problem)?.differences[0]?.column ?? "orders";
+    if (problem.status === "matrix_ambiguous") return "orders";
+    return "id";
   }
+  const isOpenCell = (piece: string, cell: string) =>
+    open?.piece === piece && open.cell === cell;
+  const toggleCell = (piece: string, cell: string) =>
+    setOpen(isOpenCell(piece, cell) ? undefined : { piece, cell });
+  const done = () => {
+    setOpen(undefined);
+    setPicker({ piece: "", text: "", all: false });
+  };
 
-  function pieceDetail(problem: Problem) {
-    const suggestion = suggestions.get(problem.piece);
-    const choice = choices[problem.piece] ?? {};
-    const state = stateOf(problem.piece);
-    const line = problem.csvLines?.[0];
-    const summary: Record<Problem["status"], string> = {
-      csv_missing: "No hay ninguna fila del CSV con este nombre.",
-      csv_duplicate: `Su nombre está repetido en las líneas ${problem.csvLines?.join(", ")} del CSV.`,
-      matrix_missing: `Su fila del CSV (línea ${line}) no coincide con ningún pedido de la matriz.`,
-      matrix_ambiguous: `Su fila del CSV (línea ${line}) coincide con más de un pedido de la matriz.`,
-    };
-    // The generic explanation of code repeats what the panel already says: only Gemini's is
-    // shown, and not when its proposal is the choice: the change itself shows it.
-    const showGeminiNote =
-      suggestion &&
-      (suggestion.failed ||
-        suggestion.rejected ||
-        (suggestion.source === "ai" && !acceptsGemini(problem, choice)));
+  /**
+   * The small panel of one cell: a title that says what is wrong, only what fixes that cell,
+   * and, on the right, the AI and «Excluir». Nothing else.
+   */
+  function cellPanel(problem: Problem, title: ReactNode, body: ReactNode) {
+    const piece = problem.piece;
+    const state = stateOf(piece);
+    const suggestion = suggestions.get(piece);
+    const warning = staleChoices.get(piece)
+      ? staleChoices.get(piece)
+      : suggestion?.failed
+        ? `La IA no pudo revisarla: ${suggestion.explanation}`
+        : suggestion?.outdated
+          ? `${suggestion.outdated} Volvé a revisarla con IA.`
+          : suggestion?.rejected;
     return (
-      <article className="qc-detail" key={problem.piece}>
-        <header className="qc-detail-head">
-          <div className="qc-detail-meta">
-            <span className="qc-tag warn">{statusName[problem.status]}</span>
-            {problem.width && problem.height ? (
-              <span className="qc-tag">
-                {problem.width}×{problem.height}
-              </span>
-            ) : null}
-            <span className="qc-detail-exclude">
-              {!reviewing && hasCsv && state !== "exclude" && (
-                <button
-                  type="button"
-                  className="qc-button ghost small"
-                  disabled={busy}
-                  title="La IA propone cómo resolverla. No cambia nada."
-                  onClick={() => void askGemini([problem.piece])}
-                >
-                  <Sparkles size={14} aria-hidden />
-                  {suggestion?.source === "ai" && !suggestion.outdated
-                    ? "Volver a revisar con IA"
-                    : "Revisar con IA"}
-                </button>
-              )}
+      <div className="qc-cellpanel">
+        <div className="qc-cellpanel-head">
+          <strong>{title}</strong>
+          <span className="qc-cellpanel-tools">
+            {!reviewing && hasCsv && state !== "exclude" && (
               <button
                 type="button"
                 className="qc-button ghost small"
                 disabled={busy}
-                onClick={() => toggleChosen(problem.piece, state !== "exclude")}
+                title="La IA propone cómo resolverla. No cambia nada."
+                onClick={() => void askGemini([piece])}
               >
-                <EyeOff size={14} aria-hidden />
-                {state === "exclude" ? "No excluir" : "Excluir del análisis"}
+                <Sparkles size={13} aria-hidden />
+                {scheduled.has(piece) && !suggestion
+                  ? "IA revisando…"
+                  : suggestion?.source === "ai" && !suggestion.outdated
+                    ? "Volver a revisar con IA"
+                    : "Revisar con IA"}
               </button>
-            </span>
-          </div>
-          <h3 className="qc-detail-name">
-            <Name text={stem(problem.piece)} />
-            <span className="qc-name-prefix">
-              {problem.piece.slice(stem(problem.piece).length)}
-            </span>
-          </h3>
-          <p className="qc-detail-why">{summary[problem.status]}</p>
-        </header>
-
-        {scheduled.has(problem.piece) && !suggestion && (
-          <div className="qc-neon">
-            <LoaderCircle size={15} className="qc-spin" aria-hidden />
-            <div>
-              <strong>IA</strong>
-              <p>Revisando esta pieza…</p>
-            </div>
-          </div>
-        )}
-        {showGeminiNote && (
-          <div
-            className={`qc-neon${suggestion.source === "ai" ? "" : suggestion.failed ? " failed" : " code"}`}
-          >
-            {suggestion.failed ? (
-              <AlertCircle size={15} aria-hidden />
-            ) : (
-              <Sparkles size={15} aria-hidden />
             )}
-            <div>
-              <strong>
-                {suggestion.source === "ai" ? "IA" : "Revisión automática"}
-                {suggestion.outdated && (
-                  <span className="qc-tag warn qc-outdated-tag">
-                    Desactualizada
-                  </span>
-                )}
-              </strong>
-              <p>{suggestion.explanation}</p>
-              {suggestion.outdated && (
-                <p className="qc-mapping-rejected">
-                  {suggestion.outdated} Volvé a revisar la pieza con IA.
-                </p>
-              )}
-              {suggestion.rejected && (
-                <p className="qc-mapping-rejected">{suggestion.rejected}</p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {staleChoices.has(problem.piece) && state !== "exclude" && (
-          <div className="qc-callout warning" role="status">
-            <AlertCircle size={16} aria-hidden />
-            <p>{staleChoices.get(problem.piece)}</p>
-          </div>
-        )}
-
-        {state === "exclude" ? (
-          <div className="qc-done muted">
-            <EyeOff size={18} aria-hidden />
-            <div>
-              <strong>Marcada para excluir del análisis</strong>
-              <p>Escribí el motivo en la barra de abajo y tocá «Excluir».</p>
-            </div>
-          </div>
-        ) : (
-          <>
-            {problem.status === "csv_missing" && rowSection(problem, choice)}
-            {problem.status === "csv_duplicate" &&
-              duplicateSection(problem, choice)}
-            {problem.status === "matrix_missing" &&
-              orderSection(problem, choice)}
-            {problem.status === "matrix_ambiguous" && (
-              <section className="qc-detail-section">
-                <p className="qc-mapping-note">
-                  Estos pedidos dicen lo mismo y tampoco se distinguen por
-                  medidas ni por fecha. Completá en Drive las medidas o la fecha
-                  de esta pieza en el CSV y tocá «Actualizar», o excluila.
-                </p>
-                <ul className="qc-picks">
-                  {(problem.candidates ?? []).map((candidate) => (
-                    <li key={candidate.row}>
-                      <span className="qc-pick-title">
-                        <b>Fila {candidate.row}</b>
-                        {orderFacts(problem, candidate)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-          </>
-        )}
-
-        <footer className="qc-detail-nav">
-          <span>
-            {pendingCount} {pendingCount === 1 ? "pendiente" : "pendientes"}
-          </span>
-          <button
-            type="button"
-            className="qc-button ghost small"
-            onClick={() => setOpen(undefined)}
-          >
-            Cerrar
-          </button>
-          {nextPendingAfter(problem.piece) && (
             <button
               type="button"
-              className={`qc-button small ${state === "pending" ? "secondary" : "primary"}`}
-              onClick={() => setOpen(nextPendingAfter(problem.piece))}
+              className="qc-button ghost small"
+              disabled={busy}
+              onClick={() => toggleChosen(piece, state !== "exclude")}
             >
-              {state === "pending" ? "Saltar" : "Siguiente pendiente"}
+              <EyeOff size={13} aria-hidden />
+              {state === "exclude" ? "No excluir" : "Excluir"}
+            </button>
+            <button
+              type="button"
+              className="qc-cellpanel-close"
+              aria-label="Cerrar"
+              onClick={done}
+            >
+              <X size={15} aria-hidden />
+            </button>
+          </span>
+        </div>
+        {warning && <p className="qc-cellpanel-warn">{warning}</p>}
+        {state === "exclude" ? (
+          <p className="qc-cellpanel-text">
+            Marcada para excluir del análisis. Escribí el motivo en la barra de
+            abajo y tocá «Excluir del análisis».
+          </p>
+        ) : (
+          body
+        )}
+      </div>
+    );
+  }
+
+  /** One CSV row to choose: line, what it says and, among similar rows, how it differs. */
+  function rowOption(problem: Problem, row: Row, group?: Row[]) {
+    const owner = takenLines.get(row.csvLine);
+    const used = owner && owner !== problem.piece;
+    return (
+      <li key={row.csvLine}>
+        <span className="qc-cellpanel-row">
+          <b>Línea {row.csvLine}</b>
+          {rowFacts(problem, row)}
+          {group ? (
+            rowDifferences(row, group)
+          ) : (
+            <code className="qc-option-id">
+              <Name
+                text={row.id || "(sin ID)"}
+                other={new Set(words(stem(problem.piece)))}
+              />
+            </code>
+          )}
+        </span>
+        <button
+          type="button"
+          className="qc-button secondary small"
+          disabled={busy || Boolean(used)}
+          title={used ? `Elegida para ${owner}` : undefined}
+          onClick={() => {
+            choose(problem.piece, { csvLine: row.csvLine });
+            done();
+          }}
+        >
+          {used ? "En uso" : "Usar esta"}
+        </button>
+      </li>
+    );
+  }
+
+  /** Search among the free rows of the CSV, the most similar to the piece first. */
+  function rowPicker(problem: Problem, except: number[] = []) {
+    const own = picker.piece === problem.piece;
+    const search = fold((own ? picker.text : "").trim());
+    const rows = rankRows(
+      { name: problem.piece, width: problem.width, height: problem.height },
+      ready!.freeRows,
+      rowSize,
+    )
+      .map(({ row }) => row)
+      .filter((row) => !except.includes(row.csvLine))
+      .filter(
+        (row) =>
+          !search ||
+          fold(
+            [`${row.csvLine}`, row.id, ...row.values.map((v) => v.value)].join(
+              " ",
+            ),
+          ).includes(search),
+      )
+      .slice(0, 6);
+    return (
+      <div className="qc-cellpanel-picker">
+        <label className="qc-search">
+          <Search size={14} aria-hidden />
+          <input
+            type="search"
+            value={own ? picker.text : ""}
+            placeholder="Buscar por nombre, línea o formato"
+            aria-label="Buscar una fila del CSV"
+            onChange={(event) =>
+              setPicker({
+                piece: problem.piece,
+                text: event.target.value,
+                all: true,
+              })
+            }
+          />
+        </label>
+        <ul className="qc-cellpanel-rows">
+          {rows.map((row) => rowOption(problem, row))}
+          {!rows.length && (
+            <li className="qc-cellpanel-text">
+              {ready!.freeRows.length
+                ? "Ninguna fila coincide con la búsqueda."
+                : "No quedan filas libres en el CSV."}
+            </li>
+          )}
+        </ul>
+      </div>
+    );
+  }
+  const pickerLink = (problem: Problem, label: string) => {
+    const shown = picker.piece === problem.piece && picker.all;
+    return (
+      <button
+        type="button"
+        className="qc-link-button"
+        onClick={() =>
+          setPicker({ piece: problem.piece, text: "", all: !shown })
+        }
+      >
+        {shown ? "Ocultar las otras filas" : label}
+      </button>
+    );
+  };
+
+  /** ID_PIEZA: which row of the CSV is the piece's. */
+  function idPanel(problem: Problem) {
+    const piece = problem.piece;
+    const choice = choices[piece] ?? {};
+    const kind = kindOf(piece);
+    const suggestion = suggestions.get(piece);
+    const listing = picker.piece === piece && picker.all;
+    const lines =
+      problem.status === "csv_duplicate"
+        ? (problem.csvLines ?? [])
+        : kind === "repeated"
+          ? repeatedLines(piece)
+          : [];
+    const repeated = lines.flatMap((line) => {
+      const row = rowAt(line);
+      return row ? [row] : [];
+    });
+    if (problem.status === "csv_duplicate" && choice.csvLine !== undefined)
+      return cellPanel(
+        problem,
+        `Queda la línea ${choice.csvLine}`,
+        <>
+          <p className="qc-cellpanel-text">
+            A las otras filas con este nombre (
+            {lines.filter((l) => l !== choice.csvLine).join(", ")}) se les quita
+            el ID_PIEZA; el resto de sus datos no cambia.
+          </p>
+          <div className="qc-cellpanel-actions">
+            <button
+              type="button"
+              className="qc-button ghost small"
+              disabled={busy}
+              onClick={() => choose(piece, undefined)}
+            >
+              Elegir otra
+            </button>
+          </div>
+        </>,
+      );
+    if (repeated.length > 1)
+      return cellPanel(
+        problem,
+        "¿Cuál de estas filas es la de esta pieza?",
+        <>
+          <p className="qc-cellpanel-text">
+            {sameRows(repeated)
+              ? `Las líneas ${lines.join(" y ")} tienen el mismo ID_PIEZA y los mismos datos.`
+              : `Las líneas ${lines.join(" y ")} tienen el mismo ID_PIEZA. Cambian en lo que ves al lado de cada una.`}{" "}
+            {problem.status === "csv_duplicate"
+              ? "A las otras se les quita el ID."
+              : "Su ID_PIEZA se corrige para que coincida con la pieza."}
+          </p>
+          <ul className="qc-cellpanel-rows">
+            {repeated.map((row) => rowOption(problem, row, repeated))}
+          </ul>
+          {problem.status === "csv_missing" && (
+            <div className="qc-cellpanel-actions">
+              {pickerLink(problem, "Ninguna: elegir otra fila")}
+            </div>
+          )}
+          {listing && rowPicker(problem, lines)}
+        </>,
+      );
+    const target = targetRow(piece);
+    if (target) {
+      const marked = choice.csvLine === target.csvLine;
+      return cellPanel(
+        problem,
+        `Línea ${target.csvLine} del CSV`,
+        <>
+          <p className="qc-cellpanel-text">
+            {marked
+              ? "Marcada para aplicar: su ID_PIEZA se corrige para que coincida con la pieza."
+              : "La IA propone esta fila. Si la usás, su ID_PIEZA se corrige para que coincida con la pieza."}
+            {!marked && suggestion?.source === "ai" && suggestion.explanation
+              ? ` ${suggestion.explanation}`
+              : ""}
+          </p>
+          <div className="qc-cellpanel-actions">
+            {marked ? (
+              <button
+                type="button"
+                className="qc-button ghost small"
+                disabled={busy}
+                onClick={() => choose(piece, undefined)}
+              >
+                Desmarcar
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="qc-button primary small"
+                disabled={busy}
+                onClick={() => {
+                  choose(piece, { csvLine: target.csvLine });
+                  done();
+                }}
+              >
+                <Check size={14} aria-hidden />
+                Usar esta fila
+              </button>
+            )}
+            {pickerLink(problem, "No es esta: elegir otra fila")}
+          </div>
+          {listing && rowPicker(problem, [target.csvLine])}
+        </>,
+      );
+    }
+    const [title, text] =
+      kind === "norow"
+        ? [
+            "No hay fila en el CSV para esta pieza",
+            "La IA no encontró ninguna. Agregala al CSV en Drive y tocá «Actualizar», excluila, o elegí una fila:",
+          ]
+        : kind === "taken"
+          ? ["Su fila ya es de otra pieza", "Elegí otra fila para esta pieza:"]
+          : [
+              "Ningún ID_PIEZA es igual al nombre de esta pieza",
+              "Pedile a la IA que busque su fila, o elegila vos. Estas son las más parecidas:",
+            ];
+    return cellPanel(
+      problem,
+      title,
+      <>
+        <p className="qc-cellpanel-text">{text}</p>
+        {rowPicker(problem)}
+      </>,
+    );
+  }
+
+  /** A column that differs from the matrix: they say the same, or the CSV takes its value. */
+  function matrixPanel(problem: Problem, column: string) {
+    const piece = problem.piece;
+    const order = shownOrder(problem);
+    const difference = (order?.differences ?? futureDifferences(piece))?.find(
+      (d) => d.column === column,
+    );
+    if (!difference) return null;
+    const title = `${columnName[column] ?? column}: «${difference.csvValue || "(vacío)"}» en el CSV, «${difference.matrixValue}» en la matriz`;
+    if (!order)
+      return cellPanel(
+        problem,
+        title,
+        <>
+          <p className="qc-cellpanel-text">
+            Esta pieza todavía no tiene su fila. Elegila en la columna ID_PIEZA;
+            después vas a poder decidir si son lo mismo o cambiar el CSV.
+          </p>
+          <div className="qc-cellpanel-actions">
+            <button
+              type="button"
+              className="qc-button secondary small"
+              onClick={() => setOpen({ piece, cell: "id" })}
+            >
+              Elegir la fila
               <ArrowRight size={14} aria-hidden />
             </button>
+          </div>
+        </>,
+      );
+    const choice = choices[piece] ?? {};
+    const suggestion = suggestions.get(piece);
+    const mode = choice.order === order.row ? choice.mode : undefined;
+    const scope = choice.scope ?? "campaign";
+    const shared = sameDifference(order);
+    const others = order.differences.filter((d) => d.column !== column);
+    const candidates = problem.candidates ?? [];
+    const listing = picker.piece === piece && picker.all;
+    return cellPanel(
+      problem,
+      title,
+      <>
+        <div className="qc-cellpanel-choices" role="radiogroup">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={mode === "same"}
+            disabled={busy}
+            onClick={() =>
+              choose(piece, { order: order.row, mode: "same", scope })
+            }
+          >
+            <b>Son lo mismo</b>
+            <small>El CSV no se cambia.</small>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={mode === "csv"}
+            disabled={busy}
+            onClick={() =>
+              choose(
+                piece,
+                mode === "csv"
+                  ? { order: order.row }
+                  : { order: order.row, mode: "csv" },
+              )
+            }
+          >
+            <b>Cambiar el CSV a «{difference.matrixValue}»</b>
+            <small>
+              {mode === "csv"
+                ? "Marcado: se escribe cuando apliques."
+                : "Se escribe cuando apliques."}
+            </small>
+          </button>
+        </div>
+        {mode === "same" && (
+          <div className="qc-cellpanel-actions">
+            <span className="qc-cellpanel-label">Vale para</span>
+            <div
+              className="qc-segmented"
+              role="radiogroup"
+              aria-label="Para qué piezas"
+            >
+              {(
+                [
+                  [
+                    "campaign",
+                    shared > 1
+                      ? `Toda esta campaña (${shared} piezas)`
+                      : "Toda esta campaña",
+                  ],
+                  ["piece", "Solo esta pieza"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={scope === value}
+                  disabled={locked}
+                  onClick={() => choose(piece, { ...choice, scope: value })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="qc-button primary small"
+              disabled={locked}
+              onClick={() => void approveSame(problem, choice)}
+            >
+              {pending === "approve" ? (
+                <LoaderCircle size={14} className="qc-spin" aria-hidden />
+              ) : (
+                <Check size={14} aria-hidden />
+              )}
+              Aprobar
+            </button>
+          </div>
+        )}
+        <p className="qc-cellpanel-foot">
+          Comparado con el pedido de la fila {order.row} de la matriz
+          {order.row === suggestion?.order && suggestion.source === "ai"
+            ? ", el que propone la IA"
+            : ""}
+          {others.length
+            ? `. También difiere en ${others
+                .map((d) => columnName[d.column] ?? d.column)
+                .join(" y ")}: la decisión vale para todas.`
+            : "."}{" "}
+          {candidates.length > 1 && (
+            <button
+              type="button"
+              className="qc-link-button"
+              onClick={() => setPicker({ piece, text: "", all: !listing })}
+            >
+              {listing ? "Ocultar los otros pedidos" : "No es este pedido"}
+            </button>
           )}
-        </footer>
-      </article>
+        </p>
+        {listing && (
+          <ul className="qc-cellpanel-rows">
+            {candidates
+              .filter((c) => c !== order)
+              .map((candidate) => (
+                <li key={candidate.row}>
+                  <span className="qc-cellpanel-row">
+                    <b>Fila {candidate.row}</b>
+                    {orderFacts(problem, candidate)}
+                    <span className="qc-cellpanel-text">
+                      {candidate.differences.length
+                        ? `Distinto en ${candidate.differences
+                            .map((d) => columnName[d.column] ?? d.column)
+                            .join(" y ")}`
+                        : "Igual a la fila del CSV"}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="qc-button secondary small"
+                    disabled={busy}
+                    onClick={() => {
+                      choose(piece, { order: candidate.row });
+                      setPicker({ piece: "", text: "", all: false });
+                    }}
+                  >
+                    Elegir
+                  </button>
+                </li>
+              ))}
+          </ul>
+        )}
+      </>,
     );
+  }
+
+  /** More than one order: what tells them apart is missing in the CSV. */
+  function ordersPanel(problem: Problem) {
+    const candidates = problem.candidates ?? [];
+    return cellPanel(
+      problem,
+      problem.status === "matrix_ambiguous"
+        ? "Coincide con más de un pedido de la matriz"
+        : "Ningún pedido de la matriz se parece a esta fila",
+      <>
+        <p className="qc-cellpanel-text">
+          {problem.status === "matrix_ambiguous"
+            ? "Estos pedidos dicen lo mismo y no se distinguen por medidas ni por fecha. Completá en el CSV las medidas o la fecha de esta pieza en Drive y tocá «Actualizar», o excluila."
+            : "Revisá la fila en Drive y tocá «Actualizar», o excluí la pieza."}
+        </p>
+        {candidates.length > 0 && (
+          <ul className="qc-cellpanel-rows">
+            {candidates.map((candidate) => (
+              <li key={candidate.row}>
+                <span className="qc-cellpanel-row">
+                  <b>Fila {candidate.row}</b>
+                  {orderFacts(problem, candidate)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </>,
+    );
+  }
+
+  function cellDetail(problem: Problem, cell: string) {
+    if (cell === "id") return idPanel(problem);
+    if (cell === "orders") return ordersPanel(problem);
+    return matrixPanel(problem, cell) ?? idPanel(problem);
   }
 
   function changesDetail() {
@@ -2739,6 +2442,21 @@ export function MappingPanel({
   }
 
   /** The ID_PIEZA cell: what changes in it, or why the piece is in the table. */
+  /** A cell that opens its own small panel to fix it. */
+  const cellProps = (piece: string, cell: string) => ({
+    "data-cell": "",
+    "data-open": isOpenCell(piece, cell) ? "" : undefined,
+    title: "Tocá para corregir",
+    onClick: (event: { stopPropagation: () => void }) => {
+      event.stopPropagation();
+      if (isOpenCell(piece, cell)) done();
+      else {
+        setPicker({ piece: "", text: "", all: false });
+        setOpen({ piece, cell });
+      }
+    },
+  });
+
   function idCell(problem: Problem) {
     const piece = problem.piece;
     const state = stateOf(piece);
@@ -2752,6 +2470,7 @@ export function MappingPanel({
       if (row)
         return (
           <td
+            {...cellProps(piece, "id")}
             className={`qc-cell-id ${state === "chosen" ? "change" : "proposal"}`}
           >
             <CellChange before={row.id} after={stem(piece)} mono />
@@ -2791,7 +2510,7 @@ export function MappingPanel({
                     : "Ningún ID_PIEZA es igual a su nombre. Buscala con IA o elegí la fila a mano.",
                 ];
       return (
-        <td className="qc-cell-id">
+        <td {...cellProps(piece, "id")} className="qc-cell-id">
           {name}
           <span className="qc-cell-why">
             <span className={`qc-tag ${tone}`}>{tag}</span> {why}
@@ -2802,7 +2521,10 @@ export function MappingPanel({
     if (problem.status === "csv_duplicate") {
       const kept = choices[piece]?.csvLine;
       return (
-        <td className={`qc-cell-id${kept !== undefined ? " change" : ""}`}>
+        <td
+          {...cellProps(piece, "id")}
+          className={`qc-cell-id${kept !== undefined ? " change" : ""}`}
+        >
           {name}
           <span className="qc-cell-why">
             <span className="qc-tag warn">
@@ -2835,7 +2557,11 @@ export function MappingPanel({
     const choice = choices[problem.piece];
     if (order && choice?.order === order.row && choice.mode === "csv")
       return (
-        <td key={column} className="change">
+        <td
+          key={column}
+          className="change"
+          {...cellProps(problem.piece, column)}
+        >
           <CellChange
             before={difference.csvValue}
             after={difference.matrixValue}
@@ -2843,7 +2569,11 @@ export function MappingPanel({
         </td>
       );
     return (
-      <td key={column} className="differs">
+      <td
+        key={column}
+        className="differs"
+        {...cellProps(problem.piece, column)}
+      >
         <span>{difference.csvValue || "(vacío)"}</span>
         <span className="qc-cell-why">
           No coincide: la matriz dice «{difference.matrixValue}»
@@ -2962,7 +2692,7 @@ export function MappingPanel({
                 const problem = byPiece.get(piece)!;
                 const state = stateOf(piece);
                 const proposal = proposalOf(piece);
-                const isOpen = open === piece;
+                const isOpen = open?.piece === piece;
                 const values = valuesOf(problem);
                 const width = valueOf(values, "ANCHO_PX");
                 const height = valueOf(values, "ALTO_PX");
@@ -2972,7 +2702,16 @@ export function MappingPanel({
                     ? (shownRow(problem)?.csvLine ??
                       (repeatedLines(piece).join(", ") || undefined))
                     : problem.csvLines?.join(", ");
-                const toggle = () => setOpen(isOpen ? undefined : piece);
+                const toggle = () =>
+                  isOpen
+                    ? done()
+                    : toggleCell(
+                        piece,
+                        // Filtered by the matrix, the cell of the matrix.
+                        (filter === "matrix" &&
+                          differencesOf(problem)?.[0]?.column) ||
+                          primaryCell(problem),
+                      );
                 return (
                   <Fragment key={piece}>
                     <tr
@@ -3055,7 +2794,9 @@ export function MappingPanel({
                     </tr>
                     {isOpen && (
                       <tr className="qc-grid-detail">
-                        <td colSpan={span}>{pieceDetail(problem)}</td>
+                        <td colSpan={span}>
+                          {cellDetail(problem, open!.cell)}
+                        </td>
                       </tr>
                     )}
                   </Fragment>
