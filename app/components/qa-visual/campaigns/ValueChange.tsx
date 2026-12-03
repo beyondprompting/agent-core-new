@@ -105,3 +105,31 @@ export function InlineChange({
     </span>
   );
 }
+
+/**
+ * A cell of the table of the CSV that would change: the current value, struck through, over
+ * the new one, with the words that change highlighted.
+ */
+export function CellChange({
+  before,
+  after,
+  mono = false,
+}: {
+  before: string;
+  after: string;
+  mono?: boolean;
+}) {
+  const diff = diffText(before, after);
+  return (
+    <span className={`qc-cell-change${mono ? " mono" : ""}`}>
+      <span className="qc-cell-before">
+        <span className="qc-sr-only">Ahora: </span>
+        {before ? <Parts parts={diff.before} /> : <em>(vacío)</em>}
+      </span>
+      <span className="qc-cell-after">
+        <span className="qc-sr-only">Quedaría: </span>
+        {after ? <Parts parts={diff.after} /> : <em>(vacío)</em>}
+      </span>
+    </span>
+  );
+}

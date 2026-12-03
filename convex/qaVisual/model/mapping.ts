@@ -247,7 +247,7 @@ const groupText: Record<
   csv_missing: (n) => ({
     title: `${n} ${n === 1 ? "pieza no tiene" : "piezas no tienen"} fila en el CSV`,
     detail:
-      "Ningún ID_PIEZA del CSV es igual al nombre del archivo (sin la extensión). Elegí su fila del CSV, corregí el ID en Drive, pedí una propuesta a Gemini o excluí la pieza si no se revisa.",
+      "Ningún ID_PIEZA del CSV es igual al nombre del archivo (sin la extensión). Elegí su fila del CSV, corregí el ID en Drive, pedí una propuesta a la IA o excluí la pieza si no se revisa.",
   }),
   csv_duplicate: (n) => ({
     title: `${n} ${n === 1 ? "pieza tiene" : "piezas tienen"} el ID repetido en el CSV`,
@@ -312,7 +312,11 @@ export function mappingReport({
       problem.csvLines = fields.csvLine ? [fields.csvLine] : [];
       problem.csv = row ? rowSummary(row.values) : [];
       if (status === "matrix_missing")
-        problem.candidates = orderCandidates(matrix, fields, overrides);
+        problem.candidates = orderCandidates(
+          matrix,
+          fields,
+          overrides.filter((o) => !o.pieceKey || o.pieceKey === key),
+        );
       else {
         const linked = new Set(
           linkOrders(matrix, image.name, fields, overrides).rows,
@@ -573,12 +577,15 @@ export function verifyEquivalences({
   matrix,
   overrides = [],
   excluded = new Set(),
+  onlyPiece = false,
 }: {
   text: string;
   piece: string;
   /** PRODUCCION row of the order the team chose. */
   order: string;
   equivalences: Equivalence[];
+  /** The equivalence links only `piece`, not the other pieces of the campaign. */
+  onlyPiece?: boolean;
   images: MappingImage[];
   matrix?: Matrix;
   overrides?: LinkOverride[];
@@ -615,6 +622,7 @@ export function verifyEquivalences({
           column: e.column,
           from: e.csvValue,
           to: e.matrixValue,
+          ...(onlyPiece ? { pieceKey: pieceKey(piece) } : {}),
         }),
       ),
     ],

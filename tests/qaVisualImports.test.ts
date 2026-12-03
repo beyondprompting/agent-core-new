@@ -1358,7 +1358,7 @@ test("a new campaign stays locked until every piece is linked or excluded, and u
   assert.equal((await card()).mapping.locked, false);
 });
 
-test("equivalences apply to their campaign or to every campaign of the client and can be removed", async (t) => {
+test("equivalences apply only to their campaign, to every piece or to one piece, and can be removed", async (t) => {
   const s = await setup(t);
   const settle = async (campaignId = s.campaignId) => {
     const campaign = await s.db.run((ctx) => ctx.db.get(campaignId));
@@ -1373,6 +1373,7 @@ test("equivalences apply to their campaign or to every campaign of the client an
     csvValue: "BANNER HOR",
     matrixValue: "Banner",
   };
+  const story = { ...values, csvValue: "STORY", matrixValue: "Stories Estática" };
   const forCampaign = (campaignId: typeof s.campaignId) =>
     s.db.query(internal.qaVisual.equivalences.forCampaign, { campaignId });
 
@@ -1380,16 +1381,7 @@ test("equivalences apply to their campaign or to every campaign of the client an
     await s.user.query(api.qaVisual.equivalences.list, {
       campaignId: s.campaignId,
     }),
-    { canShare: false, items: [] },
-  );
-  await assert.rejects(
-    s.user.mutation(internal.qaVisual.equivalences.record, {
-      campaignId: s.campaignId,
-      scope: "client",
-      piece: "banner.png",
-      items: [values],
-    }),
-    /no tiene un cliente asignado/,
+    { items: [] },
   );
   await assert.rejects(
     s.user.mutation(internal.qaVisual.equivalences.record, {
@@ -1401,7 +1393,8 @@ test("equivalences apply to their campaign or to every campaign of the client an
     /no es válida/,
   );
 
-  const { clientId, otherId } = await s.db.run(async (ctx) => {
+  // Another campaign of the same client never uses them.
+  const { otherId } = await s.db.run(async (ctx) => {
     const clientId = await ctx.db.insert("corClients", {
       corClientId: 1,
       name: "Cliente",
@@ -1416,11 +1409,22 @@ test("equivalences apply to their campaign or to every campaign of the client an
       createdBy: s.userId,
       client: { clientId },
     });
-    return { clientId, otherId };
+    // Approved «for every campaign of the client» before that option was removed.
+    await ctx.db.insert("qaVisualEquivalences", {
+      scope: "client",
+      campaignId: s.campaignId,
+      clientId,
+      column: "FORMATO_TIPO",
+      csvValue: "POST",
+      matrixValue: "Post Estático",
+      key: "FORMATO_TIPO|POST|POST ESTATICO",
+      piece: "post.png",
+      createdBy: s.userId,
+    });
+    return { otherId };
   });
-  assert.ok(clientId);
 
-  // Only for this campaign: the import of the campaign uses it, the other campaign does not.
+  // For every piece of the campaign.
   const own = await s.user.mutation(internal.qaVisual.equivalences.record, {
     campaignId: s.campaignId,
     scope: "campaign",
@@ -1431,40 +1435,49 @@ test("equivalences apply to their campaign or to every campaign of the client an
   const campaign = await s.db.run((ctx) => ctx.db.get(s.campaignId));
   assert.ok(campaign?.activeImportId, "the equivalence re-imports the campaign");
   await settle();
-  assert.deepEqual(
-    (await forCampaign(s.campaignId)).map((e) => [e.kind, e.column, e.from, e.to]),
-    [["matrixEquivalence", "FORMATO_TIPO", "BANNER HOR", "Banner"]],
-  );
-  assert.deepEqual(await forCampaign(otherId), []);
 
-  // For every campaign of the client.
-  const shared = await s.user.mutation(internal.qaVisual.equivalences.record, {
+  // Only for one piece; the same values for the whole campaign are already covered.
+  const single = await s.user.mutation(internal.qaVisual.equivalences.record, {
     campaignId: s.campaignId,
-    scope: "client",
-    piece: "banner.png",
-    items: [{ ...values, csvValue: "STORY", matrixValue: "Stories Estática" }],
+    scope: "piece",
+    piece: "Story_1080x1920px.png",
+    items: [story, values],
   });
-  assert.equal(shared.added, 1);
+  assert.equal(single.added, 1);
   await settle();
   assert.deepEqual(
-    (await forCampaign(otherId)).map((e) => e.from),
-    ["STORY"],
+    (await forCampaign(s.campaignId)).map((e) => [e.column, e.from, e.to, e.pieceKey]),
+    [
+      ["FORMATO_TIPO", "POST", "Post Estático", undefined],
+      ["FORMATO_TIPO", "BANNER HOR", "Banner", undefined],
+      ["FORMATO_TIPO", "STORY", "Stories Estática", "story_1080x1920px"],
+    ],
+  );
+  assert.deepEqual(await forCampaign(otherId), []);
+  assert.deepEqual(
+    (await s.user.query(api.qaVisual.equivalences.list, { campaignId: otherId })).items,
+    [],
   );
   const listed = await s.user.query(api.qaVisual.equivalences.list, {
-    campaignId: otherId,
+    campaignId: s.campaignId,
   });
-  assert.equal(listed.canShare, true);
   assert.deepEqual(
-    listed.items.map((e) => [e.scope, e.fromOtherCampaign]),
-    [["client", true]],
+    listed.items.map((e) => [e.csvValue, e.scope]),
+    [
+      ["POST", "campaign"],
+      ["BANNER HOR", "campaign"],
+      ["STORY", "piece"],
+    ],
   );
 
-  // Removing it takes it out of every campaign and imports again.
+  // Removing one imports again without it.
   await s.user.mutation(api.qaVisual.equivalences.revoke, {
-    campaignId: otherId,
-    equivalenceId: listed.items[0].id,
+    campaignId: s.campaignId,
+    equivalenceId: listed.items[2].id,
   });
-  await settle(otherId);
-  assert.deepEqual(await forCampaign(otherId), []);
-  assert.equal((await forCampaign(s.campaignId)).length, 1);
+  await settle();
+  assert.deepEqual(
+    (await forCampaign(s.campaignId)).map((e) => e.from),
+    ["POST", "BANNER HOR"],
+  );
 });

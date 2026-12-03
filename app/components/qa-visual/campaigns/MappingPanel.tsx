@@ -1,11 +1,4 @@
-import {
-  Fragment,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
   checkAnswer,
@@ -18,8 +11,11 @@ import {
 import type { FunctionArgs } from "convex/server";
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleCheck,
   CircleDashed,
   Download,
@@ -41,7 +37,8 @@ import {
   rankRows,
 } from "@/convex/qaVisual/model/similarity";
 import type { FolderInspection, SourceSelection } from "./FolderChecklist";
-import { InlineChange, ValueChange } from "./ValueChange";
+import { CellChange, InlineChange, ValueChange } from "./ValueChange";
+import { diffSummary, diffText } from "@/app/lib/qa-visual/text-diff";
 
 type Mapping = NonNullable<
   Extract<FolderInspection, { folder: unknown }>["mapping"]
@@ -62,12 +59,19 @@ type Choice = {
   csvLine?: number;
   order?: string;
   mode?: "csv" | "same";
-  scope?: "campaign" | "client";
+  /** «Son lo mismo» for every piece of the campaign or only for this piece. */
+  scope?: "campaign" | "piece";
 };
 type PieceState = "pending" | "chosen" | "approve" | "exclude";
-type View =
-  | { kind: "piece"; piece: string }
-  | { kind: "changes" | "orphans" | "equivalences" | "exclusions" };
+/** «Hallazgos» first, then the table, then the changes to apply; and the side lists. */
+type Screen =
+  | "summary"
+  | "table"
+  | "changes"
+  | "orphans"
+  | "equivalences"
+  | "exclusions";
+type Filter = Problem["status"] | "all";
 
 /** Names of the identity columns for people. */
 const columnName: Record<string, string> = {
@@ -83,32 +87,12 @@ const shortDate = (slot: string) =>
   slot.replace(/^FECHAS?_/i, "").replace(/\.ai$/i, "");
 const statusName: Record<Problem["status"], string> = {
   csv_missing: "Sin fila en el CSV",
-  csv_duplicate: "ID repetido en el CSV",
+  csv_duplicate: "Nombre repetido en el CSV",
   matrix_missing: "Sin pedido en la matriz",
-  matrix_ambiguous: "Más de un pedido posible",
-};
-const stateName: Record<PieceState, string> = {
-  pending: "Pendiente",
-  chosen: "Cambio elegido",
-  approve: "Falta aprobar",
-  exclude: "Para excluir",
+  matrix_ambiguous: "Varios pedidos posibles",
 };
 
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
-/** Start shared by every name, cut at an underscore, shown once above the list. */
-function commonPrefix(names: string[]) {
-  if (names.length < 2) return "";
-  let prefix = names[0];
-  for (const name of names) {
-    let i = 0;
-    while (i < prefix.length && i < name.length && prefix[i] === name[i]) i++;
-    prefix = prefix.slice(0, i);
-    if (!prefix) return "";
-  }
-  const cut = prefix.lastIndexOf("_");
-  return cut >= 7 ? prefix.slice(0, cut + 1) : "";
-}
-
 /** Row and order values arrive as a list: Convex field names cannot be «CAMPAÑA». */
 const valueOf = (
   values: { column: string; value: string }[] | undefined,
@@ -404,18 +388,19 @@ export function MappingPanel({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [fixed, setFixed] = useState<{ name: string; content: string }>();
-  const [view, setView] = useState<View>();
+  const [screen, setScreen] = useState<Screen>("summary");
+  const [filter, setFilter] = useState<Filter>("all");
+  // The piece of the table whose decision is open, under its row.
+  const [open, setOpen] = useState<string>();
   const [query, setQuery] = useState("");
   // Search and «Ver todas» of the rows offered to one piece.
   const [picker, setPicker] = useState({ piece: "", text: "", all: false });
-  // Buttons of the list, to move with the arrow keys and keep the selected one in view.
-  const pieceButtons = useRef(new Map<string, HTMLButtonElement>());
+  // Rows of the table, to keep the open one in view.
+  const tableRows = useRef(new Map<string, HTMLTableRowElement>());
   useEffect(() => {
-    if (view?.kind === "piece")
-      pieceButtons.current
-        .get(view.piece)
-        ?.scrollIntoView({ block: "nearest" });
-  }, [view]);
+    if (screen === "table" && open)
+      tableRows.current.get(open)?.scrollIntoView({ block: "nearest" });
+  }, [screen, open]);
   const ready = mapping.status === "ready" ? mapping : undefined;
   // Runs, answers and choices belong to the campaign and its sources, not to a Drive version
   // of the CSV: each answer and each choice is checked against the current rows.
@@ -446,16 +431,16 @@ export function MappingPanel({
     // stale: the piece shows why and waits for a new choice.
     const choices: Record<string, Choice> = Object.create(null);
     const staleChoices = new Map<string, string>();
-    const dismissed = new Map<string, string>();
     const suggestions = new Map<string, Suggestion>();
     const taken = new Map<number, string>();
-    for (const { piece, dismissed: key, ...choice } of saved ?? []) {
+    for (const { piece, dismissed: _, ...choice } of saved ?? []) {
       const problem = problems.get(piece);
-      if (!problem) continue;
-      if (choice.csvLine === undefined && choice.order === undefined) {
-        if (key) dismissed.set(piece, key);
+      // Empty entries come from the automatic choices of Gemini, which no longer exist.
+      if (
+        !problem ||
+        (choice.csvLine === undefined && choice.order === undefined)
+      )
         continue;
-      }
       const place = placeChoice(choice, problem, freeRows);
       if (place.status === "gone") continue;
       const line = place.status === "ok" ? place.csvLine : undefined;
@@ -468,9 +453,11 @@ export function MappingPanel({
         );
         continue;
       }
-      const { rowHash: _, orderHash: __, ...rest } = choice;
+      const { rowHash: _r, orderHash: _o, scope, ...rest } = choice;
       choices[piece] = {
         ...rest,
+        // «Every campaign of the client» no longer exists: such a choice is for the campaign.
+        ...(scope ? { scope: scope === "piece" ? "piece" : "campaign" } : {}),
         ...(line !== undefined ? { csvLine: line } : {}),
       };
       if (line !== undefined) taken.set(line, piece);
@@ -487,7 +474,8 @@ export function MappingPanel({
           )
         : [];
     };
-    // Gemini's answers, each compared with the rows it saw: current or outdated.
+    // Gemini's answers, each compared with the rows it saw: current or outdated. They are
+    // proposals: nothing is marked to apply until the team accepts them.
     for (const { model: _, deps, ...answer } of answers ?? []) {
       const problem = problems.get(answer.piece);
       if (!problem) continue;
@@ -512,41 +500,25 @@ export function MappingPanel({
         ...(state.csvLine !== undefined ? { csvLine: state.csvLine } : {}),
       };
       suggestions.set(proposal.piece, proposal);
-      if (
-        choices[proposal.piece] ||
-        staleChoices.has(proposal.piece) ||
-        (proposal.inputKey &&
-          dismissed.get(proposal.piece) === proposal.inputKey)
-      )
+      if (!proposal.hasEdits || proposal.csvLine === undefined) continue;
+      const owner = taken.get(proposal.csvLine);
+      if (owner && owner !== proposal.piece) {
+        suggestions.set(proposal.piece, {
+          ...proposal,
+          csvLine: undefined,
+          hasEdits: false,
+          rejected: `La fila de la línea ${proposal.csvLine} ya está elegida para otra pieza. Elegí la fila a mano.`,
+        });
         continue;
-      if (proposal.hasEdits && proposal.csvLine !== undefined) {
-        if (taken.has(proposal.csvLine)) {
-          suggestions.set(proposal.piece, {
-            ...proposal,
-            csvLine: undefined,
-            hasEdits: false,
-            rejected: `La fila de la línea ${proposal.csvLine} ya está elegida para otra pieza. Elegí la fila a mano.`,
-          });
-          continue;
-        }
-        const same = twins(proposal.csvLine);
-        if (same.length) {
-          suggestions.set(proposal.piece, {
-            ...proposal,
-            csvLine: undefined,
-            hasEdits: false,
-            rejected: `Las líneas ${[proposal.csvLine, ...same.map((r) => r.csvLine)].join(" y ")} tienen los mismos datos: elegí vos cuál es la de esta pieza.`,
-          });
-          continue;
-        }
-        choices[proposal.piece] = { csvLine: proposal.csvLine };
-        taken.set(proposal.csvLine, proposal.piece);
-      } else if (proposal.order) {
-        choices[proposal.piece] = {
-          order: proposal.order,
-          ...(proposal.hasEdits ? { mode: "csv" } : {}),
-        };
       }
+      const same = twins(proposal.csvLine);
+      if (same.length)
+        suggestions.set(proposal.piece, {
+          ...proposal,
+          csvLine: undefined,
+          hasEdits: false,
+          rejected: `Las líneas ${[proposal.csvLine, ...same.map((r) => r.csvLine)].join(" y ")} tienen los mismos datos: elegí vos cuál es la de esta pieza.`,
+        });
     }
     for (const { piece, error } of review?.failed ?? [])
       if (!suggestions.has(piece) || suggestions.get(piece)?.outdated)
@@ -600,11 +572,7 @@ export function MappingPanel({
     setChecked(undefined);
     setAuthorized(false);
   };
-  /**
-   * A choice keeps the hash of its row or order, so it follows the row if lines move and is
-   * stale if the row changes. Without a choice, the automatic choice of the current answer
-   * of Gemini stays set aside, until Gemini answers again.
-   */
+  /** A choice keeps the hash of its row or order: it follows the row if lines move. */
   const anchored = (
     piece: string,
     choice: Choice | undefined,
@@ -627,36 +595,55 @@ export function MappingPanel({
         ...(order ? { orderHash: orderHash(order) } : {}),
       };
     }
-    const answer = suggestions.get(piece);
-    return answer?.source === "ai" && !answer.outdated && answer.inputKey
-      ? { piece, dismissed: answer.inputKey }
-      : { piece };
+    return { piece };
   };
   const choose = (piece: string, choice: Choice | undefined) =>
     saveManual([anchored(piece, choice)]);
-  /** «Descartar»: every choice is set aside, Gemini's automatic ones too. */
+  /** The change Gemini proposes for a piece, when it can be marked as it is. */
+  const proposalOf = (piece: string): Choice | undefined => {
+    const s = suggestions.get(piece);
+    if (s?.source !== "ai" || s.outdated || s.rejected || !s.hasEdits) return;
+    if (s.csvLine !== undefined) return { csvLine: s.csvLine };
+    if (s.order) return { order: s.order, mode: "csv" };
+  };
+  /** Marks the proposals of Gemini for these pieces; a row already chosen is skipped. */
+  const acceptProposals = (pieces: string[]) => {
+    const used = new Set(takenLines.keys());
+    const marked = pieces.flatMap((piece) => {
+      const proposal = proposalOf(piece);
+      if (!proposal || choices[piece]) return [];
+      if (proposal.csvLine !== undefined) {
+        if (used.has(proposal.csvLine)) return [];
+        used.add(proposal.csvLine);
+      }
+      return [anchored(piece, proposal)];
+    });
+    saveManual(marked);
+  };
+  /** «Descartar»: no change stays marked. */
   const dismissChoices = () =>
-    saveManual(Object.keys(choices).map((piece) => anchored(piece, undefined)));
+    saveManual(Object.keys(choices).map((piece) => ({ piece })));
   /** After applying: the choices of the corrected pieces are done. */
   const discardChoices = (pieces: string[]) =>
     saveManual([...new Set(pieces)].map((piece) => ({ piece })));
 
   // Pieces without a current answer of Gemini (new, changed, outdated or failed).
+  const isUnreviewed = (piece: string) => {
+    const answer = suggestions.get(piece);
+    return answer?.source !== "ai" || Boolean(answer.outdated);
+  };
   const unreviewed = (ready?.problems ?? [])
     .map((p) => p.piece)
-    .filter((piece) => {
-      const answer = suggestions.get(piece);
-      return answer?.source !== "ai" || Boolean(answer.outdated);
-    });
-  const askGemini = () =>
+    .filter(isUnreviewed);
+  /** Gemini reviews only these pieces, and only when asked: it is never automatic. */
+  const askGemini = (pieces: string[]) =>
     run("start", async () => {
-      if (!ready || !hasCsv) return;
+      if (!ready || !hasCsv || !pieces.length) return;
+      const missing = pieces.filter(isUnreviewed);
       await startReview({
         campaignId,
         selection,
-        pieces: unreviewed.length
-          ? unreviewed
-          : ready.groups.flatMap((g) => g.pieces),
+        pieces: missing.length ? missing : pieces,
       });
       setChecked(undefined);
       setAuthorized(false);
@@ -693,7 +680,8 @@ export function MappingPanel({
         return;
       }
       discardChoices(edits.flatMap((edit) => (edit.piece ? [edit.piece] : [])));
-      setView(undefined);
+      setScreen("summary");
+      setOpen(undefined);
       setNotice(
         `Se aplicaron ${result.applied} ${result.applied === 1 ? "cambio" : "cambios"} en «${ready.csv.name}». Drive guarda la versión anterior.` +
           (draft
@@ -717,8 +705,9 @@ export function MappingPanel({
       });
       if (result.error) return setError(result.error);
       choose(problem.piece, undefined);
+      setOpen(undefined);
       setNotice(
-        `Equivalencia aprobada ${choice.scope === "client" ? "para todas las campañas del cliente" : "para esta campaña"}. El CSV no se modificó.${draft ? "" : " La campaña se está actualizando."}`,
+        `Equivalencia aprobada ${choice.scope === "piece" ? "solo para esta pieza" : "para toda esta campaña"}. El CSV no se modificó.${draft ? "" : " La campaña se está actualizando."}`,
       );
       onChanged(result.inspection);
     });
@@ -763,11 +752,10 @@ export function MappingPanel({
   const complete = ready.unmapped === 0;
   const reviewedCount = ready.problems.length - unreviewed.length;
   const byPiece = new Map(ready.problems.map((p) => [p.piece, p]));
-  // Pieces in the order of the groups: the list and «Siguiente» follow it.
+  // Pieces in the order of the groups: the table and «Siguiente» follow it.
   const ordered = ready.groups.flatMap((g) =>
     g.pieces.filter((piece) => byPiece.has(piece)),
   );
-  const prefix = commonPrefix(ordered.map(stem));
   const stateOf = (piece: string): PieceState => {
     const choice = choices[piece];
     if (chosen.includes(piece)) return "exclude";
@@ -782,22 +770,9 @@ export function MappingPanel({
   const pendingCount = ordered.filter((p) => stateOf(p) === "pending").length;
   const needle = fold(query.trim());
   const matches = (piece: string) => !needle || fold(piece).includes(needle);
-  const visible = ordered.filter(matches);
-  // Until one is chosen, the first piece of the list is the selected one (and stays so).
-  const fallback = visible[0] ?? ordered[0];
-  const current: View | undefined =
-    view && (view.kind !== "piece" || byPiece.has(view.piece))
-      ? view
-      : fallback
-        ? { kind: "piece", piece: fallback }
-        : undefined;
-  const currentPiece = current?.kind === "piece" ? current.piece : undefined;
-  const nextPending = (() => {
-    const at = currentPiece ? ordered.indexOf(currentPiece) : -1;
-    return [...ordered.slice(at + 1), ...ordered.slice(0, at)].find(
-      (p) => stateOf(p) === "pending",
-    );
-  })();
+  const inFilter = (piece: string) =>
+    filter === "all" || byPiece.get(piece)?.status === filter;
+  const visible = ordered.filter((p) => inFilter(p) && matches(p));
   const others = [
     {
       kind: "orphans" as const,
@@ -817,38 +792,28 @@ export function MappingPanel({
   ].filter((item) => item.count > 0);
   const percent = (n: number) =>
     `${ready.total ? (n / ready.total) * 100 : 0}%`;
-
-  /** ↑ ↓ (and Inicio, Fin) move through the pieces of the list. */
-  function moveInList(event: KeyboardEvent<HTMLElement>) {
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    if (!visible.length) return;
-    // Not while typing in the search box or using a checkbox with the keyboard.
-    if (!(event.target instanceof HTMLButtonElement)) return;
-    event.preventDefault();
-    const at = currentPiece ? visible.indexOf(currentPiece) : -1;
-    const next =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? visible.length - 1
-          : event.key === "ArrowDown"
-            ? Math.min(at + 1, visible.length - 1)
-            : Math.max(at - 1, 0);
-    const piece = visible[next];
-    setView({ kind: "piece", piece });
-    pieceButtons.current.get(piece)?.focus();
-  }
+  /** Proposals of Gemini that can be marked and are not marked yet. */
+  const openProposals = (pieces: string[]) =>
+    pieces.filter((piece) => !choices[piece] && proposalOf(piece));
+  const showTable = (next: Filter, piece?: string) => {
+    setFilter(next);
+    setQuery("");
+    setOpen(piece);
+    setScreen("table");
+  };
+  /** The next piece still pending after `piece`, in the order of the table. */
+  const nextPendingAfter = (piece: string) => {
+    const list = visible.includes(piece) ? visible : ordered;
+    const at = list.indexOf(piece);
+    return [...list.slice(at + 1), ...list.slice(0, at)].find(
+      (p) => p !== piece && stateOf(p) === "pending",
+    );
+  };
 
   const toggleChosen = (piece: string, on: boolean) =>
     setChosen((list) =>
       on ? [...list, piece] : list.filter((p) => p !== piece),
     );
-
-  function stateIcon(state: PieceState) {
-    if (state === "chosen") return <CircleCheck size={12} aria-hidden />;
-    if (state === "exclude") return <EyeOff size={12} aria-hidden />;
-    return <CircleDashed size={12} aria-hidden />;
-  }
 
   /** A free row of the CSV, as the team recognizes it: format, size and date. */
   function rowFacts(problem: Problem, row: Row) {
@@ -989,7 +954,15 @@ export function MappingPanel({
       const owner = takenLines.get(row.csvLine);
       return owner && owner !== problem.piece ? owner : undefined;
     };
-    const best = ranked.find(({ row }) => !takenBy(row));
+    const suggestion = suggestions.get(problem.piece);
+    const proposed =
+      suggestion?.source === "ai" && !suggestion.outdated
+        ? suggestion.csvLine
+        : undefined;
+    const best =
+      ranked.find(({ row }) => row.csvLine === proposed && !takenBy(row)) ??
+      ranked.find(({ row }) => !takenBy(row));
+    const byGemini = best !== undefined && best.row.csvLine === proposed;
     // Free rows with the same ID as the best one: nothing in the name tells them apart, so
     // the panel shows them together and the team chooses.
     const ties = best
@@ -1087,7 +1060,14 @@ export function MappingPanel({
         {best && !tied && (
           <div className="qc-suggest">
             <div className="qc-suggest-head">
-              <span className="qc-tag primary">Sugerida</span>
+              {byGemini ? (
+                <span className="qc-tag ai" title={suggestion?.explanation}>
+                  <Sparkles size={11} aria-hidden />
+                  Propuesta de la IA
+                </span>
+              ) : (
+                <span className="qc-tag">La más parecida</span>
+              )}
               <b>Línea {best.row.csvLine}</b>
               {rowFacts(problem, best.row)}
             </div>
@@ -1107,7 +1087,7 @@ export function MappingPanel({
                 }
               >
                 <Check size={14} aria-hidden />
-                Usar esta fila
+                Usar esta fila y corregir su ID
               </button>
               {!open && ranked.length > 1 && (
                 <button
@@ -1351,12 +1331,31 @@ export function MappingPanel({
     return (
       <span className="qc-tag ai" title={suggestion.explanation}>
         <Sparkles size={11} aria-hidden />
-        Gemini
+        IA
       </span>
     );
   }
 
-  /** «¿Cómo lo corregimos?»: the suggested order, its differences and two buttons. */
+  /** Pieces whose order differs from the matrix in the same values as `order`. */
+  function sameDifference(order: Candidate) {
+    const key = (d: Candidate["differences"][number]) =>
+      [d.column, fold(d.csvValue), fold(d.matrixValue)].join("|");
+    const wanted = order.differences.map(key);
+    return ready!.problems.filter(
+      (p) =>
+        p.status === "matrix_missing" &&
+        p.candidates?.some((c) => {
+          const own = new Set(c.differences.map(key));
+          return wanted.every((k) => own.has(k));
+        }),
+    ).length;
+  }
+
+  /**
+   * The CSV row and the order of the matrix do not say the same. Three ways out: they say
+   * the same (for every piece of this campaign or only this one; the CSV is not changed),
+   * change the CSV to the matrix value, or choose another order. The matrix never changes.
+   */
   function orderSection(problem: Problem, choice: Choice) {
     const candidates = problem.candidates ?? [];
     const suggestion = suggestions.get(problem.piece);
@@ -1376,179 +1375,199 @@ export function MappingPanel({
       candidates.find((c) => c.row === suggestion?.order) ??
       candidates[0];
     const own = picker.piece === problem.piece;
-    const open = own && picker.all;
-
-    if (choice.order === order.row && choice.mode === "csv")
-      return (
-        <div className="qc-done">
-          <CircleCheck size={18} aria-hidden />
-          <div>
-            <div className="qc-done-head">
-              <strong>Línea {line} del CSV</strong>
-              <span className="qc-tag">
-                Se copia la fila {order.row} de la matriz
-              </span>
-              {geminiTag(problem, choice)}
-            </div>
-            {differenceList(order, "fix")}
-          </div>
-          <button
-            type="button"
-            className="qc-link-button"
-            disabled={busy}
-            onClick={() => choose(problem.piece, { order: order.row })}
-          >
-            Cambiar
-          </button>
-        </div>
-      );
-
-    if (choice.order === order.row && choice.mode === "same")
-      return (
-        <section className="qc-detail-section">
-          <h4 className="qc-question">
-            ¿Para qué campañas valen como iguales?
-          </h4>
-          <div className="qc-suggest">
-            {differenceList(order, "compare")}
-            <select
-              className="qc-select"
-              value={choice.scope ?? "campaign"}
-              disabled={locked}
-              aria-label="Alcance de la equivalencia"
-              onChange={(event) =>
-                choose(problem.piece, {
-                  ...choice,
-                  scope: event.target.value as "campaign" | "client",
-                })
-              }
-            >
-              <option value="campaign">Solo para esta campaña</option>
-              <option value="client" disabled={!equivalences?.canShare}>
-                Para todas las campañas del cliente
-                {equivalences?.canShare ? "" : " (la campaña no tiene cliente)"}
-              </option>
-            </select>
-            <div className="qc-suggest-actions">
-              <button
-                type="button"
-                className="qc-button primary small"
-                disabled={locked}
-                onClick={() => void approveSame(problem, choice)}
-              >
-                {pending === "approve" ? (
-                  <LoaderCircle size={14} className="qc-spin" aria-hidden />
-                ) : (
-                  <Check size={14} aria-hidden />
-                )}
-                Aprobar
-              </button>
-              <button
-                type="button"
-                className="qc-button ghost small"
-                disabled={busy}
-                onClick={() => choose(problem.piece, { order: order.row })}
-              >
-                Cancelar
-              </button>
-            </div>
-            <p className="qc-mapping-note">El CSV no se modifica.</p>
-          </div>
-        </section>
-      );
-
+    const listing = own && picker.all;
+    const mode = choice.order === order.row ? choice.mode : undefined;
+    const scope = choice.scope ?? "campaign";
+    const shared = sameDifference(order);
+    const values = order.differences
+      .map((d) => `«${d.matrixValue}»`)
+      .join(" y ");
     return (
       <section className="qc-detail-section">
-        <h4 className="qc-question">¿Cómo lo corregimos?</h4>
+        <h4 className="qc-question">El CSV y la matriz no dicen lo mismo</h4>
         <div className="qc-suggest">
           <div className="qc-suggest-head">
-            <span className="qc-tag primary">
-              {order.row === suggestion?.order
-                ? "Sugerido por Gemini"
-                : choice.order === order.row
-                  ? "Elegido"
+            {order.row === suggestion?.order && suggestion.source === "ai" ? (
+              <span className="qc-tag ai" title={suggestion.explanation}>
+                <Sparkles size={11} aria-hidden />
+                Pedido propuesto por la IA
+              </span>
+            ) : (
+              <span className="qc-tag">
+                {choice.order === order.row
+                  ? "Pedido elegido"
                   : "Pedido más parecido"}
-            </span>
+              </span>
+            )}
             <b>Fila {order.row} de la matriz</b>
             {orderFacts(problem, order)}
           </div>
           {differenceList(order, "compare")}
-          <div className="qc-suggest-actions">
-            <button
-              type="button"
-              className="qc-button primary small"
-              disabled={busy}
-              onClick={() =>
-                choose(problem.piece, { order: order.row, mode: "csv" })
-              }
-            >
-              Corregir el CSV
-            </button>
-            <button
-              type="button"
-              className="qc-button secondary small"
-              disabled={busy}
-              title="El CSV queda como está y los valores se toman como iguales"
-              onClick={() =>
-                choose(problem.piece, {
-                  order: order.row,
-                  mode: "same",
-                  scope: choice.scope ?? "campaign",
-                })
-              }
-            >
-              Son lo mismo
-            </button>
+          <div className="qc-ways" role="radiogroup" aria-label="Qué hacer">
+            <div className={`qc-way${mode === "same" ? " on" : ""}`}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === "same"}
+                disabled={busy}
+                onClick={() =>
+                  choose(problem.piece, {
+                    order: order.row,
+                    mode: "same",
+                    scope,
+                  })
+                }
+              >
+                <span className="qc-way-dot" aria-hidden />
+                <span>
+                  <b>Son lo mismo</b>
+                  <small>
+                    El CSV no se cambia: los valores se toman como iguales, solo
+                    en esta campaña.
+                  </small>
+                </span>
+              </button>
+              {mode === "same" && (
+                <div className="qc-way-more">
+                  <div
+                    className="qc-segmented"
+                    role="radiogroup"
+                    aria-label="Para qué piezas"
+                  >
+                    {(
+                      [
+                        [
+                          "campaign",
+                          shared > 1
+                            ? `Toda esta campaña (${shared} piezas)`
+                            : "Toda esta campaña",
+                        ],
+                        ["piece", "Solo esta pieza"],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        aria-checked={scope === value}
+                        disabled={locked}
+                        onClick={() =>
+                          choose(problem.piece, { ...choice, scope: value })
+                        }
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="qc-button primary small"
+                    disabled={locked}
+                    onClick={() => void approveSame(problem, choice)}
+                  >
+                    {pending === "approve" ? (
+                      <LoaderCircle size={14} className="qc-spin" aria-hidden />
+                    ) : (
+                      <Check size={14} aria-hidden />
+                    )}
+                    Aprobar
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className={`qc-way${mode === "csv" ? " on" : ""}`}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === "csv"}
+                disabled={busy}
+                onClick={() =>
+                  choose(
+                    problem.piece,
+                    mode === "csv"
+                      ? { order: order.row }
+                      : { order: order.row, mode: "csv" },
+                  )
+                }
+              >
+                <span className="qc-way-dot" aria-hidden />
+                <span>
+                  <b>Cambiar el CSV a {values}</b>
+                  <small>
+                    Se escribe en la línea {line} del CSV cuando apliques los
+                    cambios. La matriz del cliente nunca se modifica.
+                  </small>
+                </span>
+              </button>
+              {mode === "csv" && (
+                <div className="qc-way-more">
+                  {differenceList(order, "fix")}
+                </div>
+              )}
+            </div>
+            {candidates.length > 1 && (
+              <div className={`qc-way${listing ? " on" : ""}`}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={listing}
+                  onClick={() =>
+                    setPicker({
+                      piece: problem.piece,
+                      text: "",
+                      all: !listing,
+                    })
+                  }
+                >
+                  <span className="qc-way-dot" aria-hidden />
+                  <span>
+                    <b>No es este pedido</b>
+                    <small>
+                      Elegir otro pedido de la matriz ({candidates.length - 1}).
+                    </small>
+                  </span>
+                </button>
+                {listing && (
+                  <ul className="qc-picks qc-way-more">
+                    {candidates
+                      .filter((c) => c !== order)
+                      .map((candidate) => (
+                        <li key={candidate.row}>
+                          <div>
+                            <span className="qc-pick-title">
+                              <b>Fila {candidate.row}</b>
+                              {orderFacts(problem, candidate)}
+                            </span>
+                            <span className="qc-mapping-note">
+                              Distinto en{" "}
+                              {candidate.differences
+                                .map((d) => columnName[d.column] ?? d.column)
+                                .join(" y ")}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="qc-button secondary small"
+                            disabled={busy}
+                            onClick={() => {
+                              choose(problem.piece, { order: candidate.row });
+                              setPicker({
+                                piece: problem.piece,
+                                text: "",
+                                all: false,
+                              });
+                            }}
+                          >
+                            Elegir
+                          </button>
+                        </li>
+                      ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
-          <p className="qc-mapping-note">
-            «Corregir el CSV» pone en la línea {line}{" "}
-            {order.differences.length === 1 ? "el valor" : "los valores"} de la
-            matriz. «Son lo mismo» deja el CSV como está.
-          </p>
         </div>
-        {candidates.length > 1 &&
-          (open ? (
-            <ul className="qc-picks">
-              {candidates
-                .filter((c) => c !== order)
-                .map((candidate) => (
-                  <li key={candidate.row}>
-                    <div>
-                      <span className="qc-pick-title">
-                        <b>Fila {candidate.row}</b>
-                        {orderFacts(problem, candidate)}
-                      </span>
-                      <span className="qc-mapping-note">
-                        Distinto en{" "}
-                        {candidate.differences
-                          .map((d) => columnName[d.column] ?? d.column)
-                          .join(" y ")}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="qc-button secondary small"
-                      disabled={busy}
-                      onClick={() =>
-                        choose(problem.piece, { order: candidate.row })
-                      }
-                    >
-                      Elegir
-                    </button>
-                  </li>
-                ))}
-            </ul>
-          ) : (
-            <button
-              type="button"
-              className="qc-link-button"
-              onClick={() =>
-                setPicker({ piece: problem.piece, text: "", all: true })
-              }
-            >
-              No es este pedido: ver otros ({candidates.length - 1})
-            </button>
-          ))}
       </section>
     );
   }
@@ -1581,15 +1600,31 @@ export function MappingPanel({
                 {problem.width}×{problem.height}
               </span>
             ) : null}
-            <button
-              type="button"
-              className="qc-button ghost small qc-detail-exclude"
-              disabled={busy}
-              onClick={() => toggleChosen(problem.piece, state !== "exclude")}
-            >
-              <EyeOff size={14} aria-hidden />
-              {state === "exclude" ? "No excluir" : "Excluir del análisis"}
-            </button>
+            <span className="qc-detail-exclude">
+              {!reviewing && hasCsv && state !== "exclude" && (
+                <button
+                  type="button"
+                  className="qc-button ghost small"
+                  disabled={busy}
+                  title="La IA propone cómo resolverla. No cambia nada."
+                  onClick={() => void askGemini([problem.piece])}
+                >
+                  <Sparkles size={14} aria-hidden />
+                  {suggestion?.source === "ai" && !suggestion.outdated
+                    ? "Volver a revisar con IA"
+                    : "Revisar con IA"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="qc-button ghost small"
+                disabled={busy}
+                onClick={() => toggleChosen(problem.piece, state !== "exclude")}
+              >
+                <EyeOff size={14} aria-hidden />
+                {state === "exclude" ? "No excluir" : "Excluir del análisis"}
+              </button>
+            </span>
           </div>
           <h3 className="qc-detail-name">
             <Name text={stem(problem.piece)} />
@@ -1604,7 +1639,7 @@ export function MappingPanel({
           <div className="qc-neon">
             <LoaderCircle size={15} className="qc-spin" aria-hidden />
             <div>
-              <strong>Gemini</strong>
+              <strong>IA</strong>
               <p>Revisando esta pieza…</p>
             </div>
           </div>
@@ -1620,7 +1655,7 @@ export function MappingPanel({
             )}
             <div>
               <strong>
-                {suggestion.source === "ai" ? "Gemini" : "Revisión automática"}
+                {suggestion.source === "ai" ? "IA" : "Revisión automática"}
                 {suggestion.outdated && (
                   <span className="qc-tag warn qc-outdated-tag">
                     Desactualizada
@@ -1630,7 +1665,7 @@ export function MappingPanel({
               <p>{suggestion.explanation}</p>
               {suggestion.outdated && (
                 <p className="qc-mapping-rejected">
-                  {suggestion.outdated} Volvé a revisar la pieza con Gemini.
+                  {suggestion.outdated} Volvé a revisar la pieza con IA.
                 </p>
               )}
               {suggestion.rejected && (
@@ -1684,21 +1719,28 @@ export function MappingPanel({
           </>
         )}
 
-        {nextPending && (
-          <footer className="qc-detail-nav">
-            <span>
-              {pendingCount} {pendingCount === 1 ? "pendiente" : "pendientes"}
-            </span>
+        <footer className="qc-detail-nav">
+          <span>
+            {pendingCount} {pendingCount === 1 ? "pendiente" : "pendientes"}
+          </span>
+          <button
+            type="button"
+            className="qc-button ghost small"
+            onClick={() => setOpen(undefined)}
+          >
+            Cerrar
+          </button>
+          {nextPendingAfter(problem.piece) && (
             <button
               type="button"
               className={`qc-button small ${state === "pending" ? "secondary" : "primary"}`}
-              onClick={() => setView({ kind: "piece", piece: nextPending })}
+              onClick={() => setOpen(nextPendingAfter(problem.piece))}
             >
-              {state === "pending" ? "Saltar" : "Siguiente pieza"}
+              {state === "pending" ? "Saltar" : "Siguiente pendiente"}
               <ArrowRight size={14} aria-hidden />
             </button>
-          </footer>
-        )}
+          )}
+        </footer>
       </article>
     );
   }
@@ -1727,14 +1769,14 @@ export function MappingPanel({
                     className={`qc-tag ${edit.origin === "ai" ? "ai" : ""}`}
                     title={edit.origin === "ai" ? edit.reason : undefined}
                   >
-                    {edit.origin === "ai" ? "Gemini" : "Elegido a mano"}
+                    {edit.origin === "ai"
+                      ? "Propuesta de la IA"
+                      : "Elegido a mano"}
                   </em>
                   <button
                     type="button"
                     className="qc-link-button"
-                    onClick={() =>
-                      setView({ kind: "piece", piece: edit.piece })
-                    }
+                    onClick={() => showTable("all", edit.piece)}
                   >
                     Ver pieza
                   </button>
@@ -1848,7 +1890,7 @@ export function MappingPanel({
                 dismissChoices();
                 setChecked(undefined);
                 setAuthorized(false);
-                setView(undefined);
+                setScreen("table");
               }}
             >
               Descartar cambios
@@ -1919,10 +1961,9 @@ export function MappingPanel({
                   «{row.csvValue}» = «{row.matrixValue}»
                 </span>
                 <small>
-                  {row.scope === "client"
-                    ? "Para todas las campañas del cliente"
-                    : "Solo para esta campaña"}
-                  {row.fromOtherCampaign ? " · aprobada en otra campaña" : ""}
+                  {row.scope === "piece" && row.piece
+                    ? `Solo para ${stem(row.piece)}`
+                    : "Para toda esta campaña"}
                 </small>
                 <button
                   type="button"
@@ -1982,7 +2023,735 @@ export function MappingPanel({
     );
   }
 
-  const currentProblem = currentPiece ? byPiece.get(currentPiece) : undefined;
+  const rowAt = (line: number | undefined) =>
+    line === undefined
+      ? undefined
+      : ready.freeRows.find((r) => r.csvLine === line);
+  /** The order shown for a piece without its order: chosen, Gemini's or the closest. */
+  const shownOrder = (problem: Problem) => {
+    if (problem.status !== "matrix_missing") return undefined;
+    const candidates = problem.candidates ?? [];
+    const choice = choices[problem.piece];
+    const suggestion = suggestions.get(problem.piece);
+    return (
+      candidates.find((c) => c.row === choice?.order) ??
+      candidates.find((c) => c.row === suggestion?.order) ??
+      candidates[0]
+    );
+  };
+  /** The CSV row a piece would use: the chosen one or the one Gemini proposes. */
+  const shownRow = (problem: Problem) => {
+    const choice = choices[problem.piece];
+    if (problem.status === "csv_missing")
+      return rowAt(choice?.csvLine ?? proposalOf(problem.piece)?.csvLine);
+    if (problem.status === "csv_duplicate") {
+      const rows = (problem.csvLines ?? []).flatMap((line) => {
+        const row = rowAt(line);
+        return row ? [row] : [];
+      });
+      return (
+        rows.find((r) => r.csvLine === choice?.csvLine) ??
+        (rows.length && sameRows(rows) ? rows[0] : undefined)
+      );
+    }
+    return undefined;
+  };
+  const valuesOf = (problem: Problem) =>
+    problem.status === "matrix_missing" || problem.status === "matrix_ambiguous"
+      ? problem.csv
+      : shownRow(problem)?.values;
+  const identityColumns = Object.keys(columnName).filter(
+    (c) => c !== "ID_PIEZA",
+  );
+  // The columns of the table: FORMATO_TIPO always; the other identity columns when one of the
+  // pieces shown differs from the matrix there.
+  const tableColumns = identityColumns.filter(
+    (column) =>
+      column === "FORMATO_TIPO" ||
+      visible.some((piece) =>
+        shownOrder(byPiece.get(piece)!)?.differences.some(
+          (d) => d.column === column,
+        ),
+      ),
+  );
+
+  /** Proposals of Gemini not marked yet, grouped by the change they make. */
+  function patternsOf(pieces: string[]) {
+    const groups = new Map<string, { label: string; pieces: string[] }>();
+    for (const piece of openProposals(pieces)) {
+      const problem = byPiece.get(piece)!;
+      const proposal = proposalOf(piece)!;
+      let key = "other";
+      let label = "";
+      if (problem.status === "csv_missing" && proposal.csvLine !== undefined) {
+        const row = rowAt(proposal.csvLine);
+        const summary = row && diffSummary(diffText(row.id, stem(piece)), 6);
+        if (summary) {
+          key = `id:${JSON.stringify(summary)}`;
+          const list = (items: string[]) =>
+            items
+              .map((item) => `«${item}»`)
+              .join(", ")
+              .replace(/, ([^,]+)$/, " y $1");
+          label = [
+            summary.added.length ? `agregar ${list(summary.added)}` : "",
+            summary.removed.length ? `quitar ${list(summary.removed)}` : "",
+          ]
+            .filter(Boolean)
+            .join(" y ");
+          label = `La IA propone ${label} en su ID_PIEZA`;
+        }
+      } else if (proposal.order) {
+        const order = problem.candidates?.find((c) => c.row === proposal.order);
+        if (order?.differences.length) {
+          key = `order:${JSON.stringify(order.differences)}`;
+          label = `La IA propone cambiar en el CSV ${order.differences
+            .map(
+              (d) =>
+                `${columnName[d.column] ?? d.column} «${d.csvValue || "(vacío)"}» por «${d.matrixValue}»`,
+            )
+            .join(" y ")}`;
+        }
+      }
+      const group = groups.get(key) ?? { label, pieces: [] };
+      group.pieces.push(piece);
+      groups.set(key, group);
+    }
+    const all = [...groups.entries()].sort(
+      (a, b) => b[1].pieces.length - a[1].pieces.length,
+    );
+    const shown = all.filter(
+      ([key, g]) => key !== "other" && g.pieces.length > 1,
+    );
+    const rest = all
+      .filter((entry) => !shown.includes(entry))
+      .flatMap(([, g]) => g.pieces);
+    return { shown: shown.map(([key, g]) => ({ key, ...g })), rest };
+  }
+
+  const findingText: Record<
+    Problem["status"],
+    (n: number) => { title: string; detail: string }
+  > = {
+    csv_missing: (n) => ({
+      title: `${n} ${n === 1 ? "pieza no coincide" : "piezas no coinciden"} con ningún nombre del CSV`,
+      detail:
+        "El nombre del archivo no es igual a ningún ID_PIEZA del CSV. Hay que encontrar su fila.",
+    }),
+    csv_duplicate: (n) => ({
+      title: `${n} ${n === 1 ? "pieza tiene" : "piezas tienen"} su nombre en varias filas del CSV`,
+      detail: "Hay que elegir cuál de esas filas es la de cada pieza.",
+    }),
+    matrix_missing: (n) => ({
+      title: `${n} ${n === 1 ? "pieza no coincide" : "piezas no coinciden"} con ningún pedido de la matriz`,
+      detail:
+        "Su fila del CSV no dice lo mismo que la matriz del cliente. Se corrige el CSV o se aprueba que dicen lo mismo; la matriz no se modifica.",
+    }),
+    matrix_ambiguous: (n) => ({
+      title: `${n} ${n === 1 ? "pieza coincide" : "piezas coinciden"} con más de un pedido de la matriz`,
+      detail:
+        "Los pedidos no se distinguen por medidas ni por fecha. Completá esos datos en el CSV en Drive y tocá «Actualizar», o excluí la pieza.",
+    }),
+  };
+  const filterName: Record<Problem["status"], string> = {
+    csv_missing: "Sin fila en el CSV",
+    csv_duplicate: "Nombre repetido",
+    matrix_missing: "Sin pedido en la matriz",
+    matrix_ambiguous: "Varios pedidos",
+  };
+  const tone: Record<Problem["status"], string> = {
+    csv_missing: "danger",
+    csv_duplicate: "warn",
+    matrix_missing: "warn",
+    matrix_ambiguous: "warn",
+  };
+  const plural = (n: number, one: string, many: string) =>
+    `${n} ${n === 1 ? one : many}`;
+
+  function othersLinks() {
+    if (!others.length) return null;
+    return (
+      <div className="qc-findings-others">
+        {others.map((item) => (
+          <button
+            key={item.kind}
+            type="button"
+            className="qc-link-button"
+            onClick={() => setScreen(item.kind)}
+          >
+            {item.label} <b>{item.count}</b>
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  /** «Hallazgos»: what code found, by kind, and how to solve each kind. */
+  function findingsScreen() {
+    if (!ordered.length)
+      return (
+        <div className="qc-mapping-empty">
+          <span className="qc-check-icon ok">
+            <Check size={16} aria-hidden />
+          </span>
+          <strong>Las {ready!.total} piezas están listas</strong>
+          <p>
+            Cada pieza tiene su fila en el CSV y su pedido en la matriz
+            {ready!.excluded
+              ? `, o está excluida del análisis (${ready!.excluded})`
+              : ""}
+            .
+          </p>
+          {othersLinks()}
+        </div>
+      );
+    return (
+      <div className="qc-findings">
+        <header className="qc-findings-head">
+          <h3>
+            Encontramos {plural(ordered.length, "pieza", "piezas")} para revisar
+          </h3>
+          <p>
+            Todavía no se cambió nada. Para cada problema podés pedirle a la IA
+            que proponga cómo resolverlo, resolverlo a mano en la tabla, o
+            corregir el CSV en Drive y tocar «Actualizar».
+          </p>
+        </header>
+        <ul className="qc-findings-list">
+          {ready!.groups.map((group) => {
+            const pieces = group.pieces.filter((p) => byPiece.has(p));
+            if (!pieces.length) return null;
+            const text = findingText[group.code](pieces.length);
+            const marked = pieces.filter((p) => stateOf(p) === "chosen");
+            const approve = pieces.filter((p) => stateOf(p) === "approve");
+            const excluding = pieces.filter((p) => stateOf(p) === "exclude");
+            const proposals = openProposals(pieces);
+            const running = pieces.filter(
+              (p) => scheduled.has(p) && !suggestions.has(p),
+            );
+            const missing = pieces.filter(isUnreviewed);
+            const left = pieces.filter(
+              (p) => stateOf(p) === "pending" && !proposals.includes(p),
+            );
+            const patterns = patternsOf(pieces);
+            const progress = [
+              marked.length
+                ? plural(
+                    marked.length,
+                    "marcada para aplicar",
+                    "marcadas para aplicar",
+                  )
+                : "",
+              approve.length
+                ? plural(approve.length, "falta aprobar", "faltan aprobar")
+                : "",
+              proposals.length
+                ? plural(
+                    proposals.length,
+                    "con propuesta de la IA",
+                    "con propuesta de la IA",
+                  )
+                : "",
+              running.length ? `La IA está revisando ${running.length}` : "",
+              excluding.length
+                ? plural(excluding.length, "para excluir", "para excluir")
+                : "",
+              left.length && left.length < pieces.length
+                ? plural(left.length, "sin resolver", "sin resolver")
+                : "",
+            ].filter(Boolean);
+            return (
+              <li key={group.code} className="qc-finding">
+                <span className={`qc-finding-count ${tone[group.code]}`}>
+                  {pieces.length}
+                </span>
+                <div className="qc-finding-body">
+                  <strong>{text.title}</strong>
+                  <p>{text.detail}</p>
+                  {progress.length > 0 && (
+                    <p className="qc-finding-progress">
+                      {progress.join(" · ")}
+                    </p>
+                  )}
+                  {patterns.shown.length > 0 && (
+                    <ul className="qc-finding-patterns">
+                      {patterns.shown.map((pattern) => (
+                        <li key={pattern.key}>
+                          <Sparkles size={13} aria-hidden />
+                          <span>
+                            <b>{pattern.pieces.length}</b> · {pattern.label}
+                          </span>
+                          <button
+                            type="button"
+                            className="qc-link-button"
+                            onClick={() =>
+                              showTable(group.code, pattern.pieces[0])
+                            }
+                          >
+                            Ver
+                          </button>
+                          <button
+                            type="button"
+                            className="qc-button secondary small"
+                            disabled={busy}
+                            onClick={() => acceptProposals(pattern.pieces)}
+                          >
+                            Aceptar {pattern.pieces.length}
+                          </button>
+                        </li>
+                      ))}
+                      {patterns.rest.length > 0 && (
+                        <li>
+                          <Sparkles size={13} aria-hidden />
+                          <span>
+                            {plural(
+                              patterns.rest.length,
+                              "propuesta más, distinta",
+                              "propuestas más, distintas entre sí",
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            className="qc-link-button"
+                            onClick={() =>
+                              showTable(group.code, patterns.rest[0])
+                            }
+                          >
+                            Ver
+                          </button>
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </div>
+                <div className="qc-finding-actions">
+                  {proposals.length > 0 && (
+                    <button
+                      type="button"
+                      className="qc-button primary small"
+                      disabled={busy}
+                      title="Las marca para aplicar. Nada se escribe en el CSV hasta que confirmes."
+                      onClick={() => acceptProposals(proposals)}
+                    >
+                      <Check size={14} aria-hidden />
+                      Aceptar{" "}
+                      {proposals.length === 1
+                        ? "la propuesta"
+                        : `las ${proposals.length} propuestas`}
+                    </button>
+                  )}
+                  {hasCsv && !reviewing && (
+                    <button
+                      type="button"
+                      className={`qc-button small ${missing.length ? "secondary" : "ghost"}`}
+                      disabled={busy}
+                      title="La IA propone cómo resolverlas. No cambia nada."
+                      onClick={() => void askGemini(pieces)}
+                    >
+                      <Sparkles size={14} aria-hidden />
+                      {missing.length
+                        ? `Arreglar con IA (${missing.length})`
+                        : "Volver a revisar con IA"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`qc-button small ${proposals.length ? "ghost" : "primary"}`}
+                    onClick={() => showTable(group.code)}
+                  >
+                    Resolver en la tabla
+                    <ArrowRight size={14} aria-hidden />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="qc-findings-foot">
+          <p className="qc-mapping-note">
+            ¿Lo corregiste directamente en el CSV de Drive? Tocá «Actualizar» y
+            los hallazgos se vuelven a calcular.
+          </p>
+          {othersLinks()}
+        </div>
+      </div>
+    );
+  }
+
+  function stateChip(problem: Problem) {
+    const piece = problem.piece;
+    const state = stateOf(piece);
+    const suggestion = suggestions.get(piece);
+    if (state === "exclude")
+      return (
+        <span className="qc-tag">
+          <EyeOff size={11} aria-hidden /> Para excluir
+        </span>
+      );
+    if (state === "chosen")
+      return (
+        <span className="qc-tag ok">
+          <CircleCheck size={11} aria-hidden /> Marcada para aplicar
+        </span>
+      );
+    if (state === "approve")
+      return <span className="qc-tag primary">Falta aprobar</span>;
+    if (scheduled.has(piece) && (!suggestion || suggestion.outdated))
+      return (
+        <span className="qc-tag ai">
+          <LoaderCircle size={11} className="qc-spin" aria-hidden /> IA
+          revisando
+        </span>
+      );
+    if (staleChoices.has(piece))
+      return <span className="qc-tag warn">Elegir de nuevo</span>;
+    if (proposalOf(piece))
+      return (
+        <span className="qc-tag ai">
+          <Sparkles size={11} aria-hidden /> Propuesta de la IA
+        </span>
+      );
+    if (suggestion?.failed)
+      return <span className="qc-tag danger">La IA no pudo</span>;
+    if (suggestion?.outdated)
+      return <span className="qc-tag warn">IA: desactualizada</span>;
+    if (suggestion?.source === "ai")
+      return (
+        <span className="qc-tag ai">
+          <Sparkles size={11} aria-hidden /> Revisada por IA
+        </span>
+      );
+    return (
+      <span className="qc-tag">
+        <CircleDashed size={11} aria-hidden /> Pendiente
+      </span>
+    );
+  }
+
+  /** The ID_PIEZA cell: what changes in it, or why the piece is in the table. */
+  function idCell(problem: Problem) {
+    const piece = problem.piece;
+    const state = stateOf(piece);
+    if (problem.status === "csv_missing") {
+      const row = shownRow(problem);
+      if (!row)
+        return (
+          <td className="qc-cell-id">
+            <code>
+              <Name text={stem(piece)} />
+            </code>
+            <span className="qc-cell-why">
+              <span className="qc-tag danger">No está en el CSV</span>
+            </span>
+          </td>
+        );
+      return (
+        <td
+          className={`qc-cell-id ${state === "chosen" ? "change" : "proposal"}`}
+        >
+          <CellChange before={row.id} after={stem(piece)} mono />
+          <span className="qc-cell-why">
+            {state === "chosen"
+              ? "Se corrige para que coincida con la pieza."
+              : "La IA propone corregirlo para que coincida con la pieza."}
+          </span>
+        </td>
+      );
+    }
+    if (problem.status === "csv_duplicate") {
+      const kept = choices[piece]?.csvLine;
+      return (
+        <td className={`qc-cell-id${kept !== undefined ? " change" : ""}`}>
+          <code>
+            <Name text={stem(piece)} />
+          </code>
+          <span className="qc-cell-why">
+            <span className="qc-tag warn">
+              En {problem.csvLines?.length ?? 0} filas
+            </span>{" "}
+            {kept !== undefined
+              ? `Queda solo en la línea ${kept}.`
+              : "Elegí cuál es la de esta pieza."}
+          </span>
+        </td>
+      );
+    }
+    return (
+      <td className="qc-cell-id">
+        <code>
+          <Name text={stem(piece)} />
+        </code>
+      </td>
+    );
+  }
+
+  /** An identity cell: equal, different from the matrix, or changed to the matrix value. */
+  function identityCell(problem: Problem, column: string) {
+    const order = shownOrder(problem);
+    const difference = order?.differences.find((d) => d.column === column);
+    const value = valueOf(valuesOf(problem), column);
+    if (!difference)
+      return (
+        <td key={column}>
+          {value || <span className="qc-cell-empty">—</span>}
+        </td>
+      );
+    const choice = choices[problem.piece];
+    if (choice?.order === order!.row && choice.mode === "csv")
+      return (
+        <td key={column} className="change">
+          <CellChange
+            before={difference.csvValue}
+            after={difference.matrixValue}
+          />
+        </td>
+      );
+    return (
+      <td key={column} className="differs">
+        <span>{difference.csvValue || "(vacío)"}</span>
+        <span className="qc-cell-why">
+          No coincide: la matriz dice «{difference.matrixValue}»
+        </span>
+      </td>
+    );
+  }
+
+  /** The table of the CSV: one row per piece to solve; its decision opens under it. */
+  function tableScreen() {
+    const counts = ready!.groups.map((g) => ({
+      code: g.code,
+      count: g.pieces.filter((p) => byPiece.has(p)).length,
+    }));
+    const missing = visible.filter(isUnreviewed);
+    const proposals = openProposals(visible);
+    const span = 6 + tableColumns.length;
+    return (
+      <div className="qc-grid-screen">
+        <div className="qc-grid-tools">
+          <div className="qc-chips" role="group" aria-label="Mostrar">
+            <button
+              type="button"
+              aria-pressed={filter === "all"}
+              onClick={() => setFilter("all")}
+            >
+              Todas <b>{ordered.length}</b>
+            </button>
+            {counts.map(({ code, count }) =>
+              count ? (
+                <button
+                  key={code}
+                  type="button"
+                  aria-pressed={filter === code}
+                  onClick={() => setFilter(code)}
+                >
+                  {filterName[code]} <b>{count}</b>
+                </button>
+              ) : null,
+            )}
+          </div>
+          <label className="qc-search">
+            <Search size={14} aria-hidden />
+            <input
+              type="search"
+              value={query}
+              placeholder="Buscar pieza"
+              aria-label="Buscar pieza"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <span className="qc-grid-actions">
+            {proposals.length > 0 && (
+              <button
+                type="button"
+                className="qc-button secondary small"
+                disabled={busy}
+                onClick={() => acceptProposals(proposals)}
+              >
+                <Check size={14} aria-hidden />
+                Marcar{" "}
+                {proposals.length === 1
+                  ? "la propuesta"
+                  : `las ${proposals.length} propuestas`}
+              </button>
+            )}
+            {hasCsv && !reviewing && missing.length > 0 && (
+              <button
+                type="button"
+                className="qc-button secondary small"
+                disabled={busy}
+                onClick={() => void askGemini(missing)}
+              >
+                <Sparkles size={14} aria-hidden />
+                Revisar {missing.length} con IA
+              </button>
+            )}
+          </span>
+        </div>
+        <p className="qc-grid-legend">
+          <span>
+            <i className="proposal" aria-hidden /> Propuesta, sin marcar
+          </span>
+          <span>
+            <i className="change" aria-hidden /> Marcada para aplicar
+          </span>
+          <span>
+            <i className="differs" aria-hidden /> No coincide con la matriz
+          </span>
+          <span>
+            Nada se escribe en el CSV hasta que confirmes en «Aplicar al CSV».
+          </span>
+        </p>
+        <div className="qc-grid-wrap">
+          <table className="qc-grid">
+            <thead>
+              <tr>
+                <th scope="col" className="qc-grid-check">
+                  <span className="qc-sr-only">Marcar para aplicar</span>
+                </th>
+                <th scope="col">Línea</th>
+                <th scope="col">ID_PIEZA</th>
+                {tableColumns.map((column) => (
+                  <th key={column} scope="col">
+                    {columnName[column]}
+                  </th>
+                ))}
+                <th scope="col">Medida</th>
+                <th scope="col">Fecha</th>
+                <th scope="col">Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((piece) => {
+                const problem = byPiece.get(piece)!;
+                const state = stateOf(piece);
+                const proposal = proposalOf(piece);
+                const isOpen = open === piece;
+                const values = valuesOf(problem);
+                const width = valueOf(values, "ANCHO_PX");
+                const height = valueOf(values, "ALTO_PX");
+                const date = shortDate(valueOf(values, "SLOT_FECHA"));
+                const lines =
+                  problem.status === "csv_missing"
+                    ? shownRow(problem)?.csvLine
+                    : problem.csvLines?.join(", ");
+                const toggle = () => setOpen(isOpen ? undefined : piece);
+                return (
+                  <Fragment key={piece}>
+                    <tr
+                      ref={(node) => {
+                        if (node) tableRows.current.set(piece, node);
+                        else tableRows.current.delete(piece);
+                      }}
+                      className={`qc-grid-row${isOpen ? " open" : ""}`}
+                      onClick={toggle}
+                    >
+                      <td
+                        className="qc-grid-check"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Marcar para aplicar: ${piece}`}
+                          title={
+                            state === "chosen"
+                              ? "Desmarcar"
+                              : proposal
+                                ? "Marcar la propuesta de la IA para aplicar"
+                                : "Primero decidí qué hacer con esta pieza"
+                          }
+                          checked={state === "chosen"}
+                          disabled={
+                            busy ||
+                            state === "exclude" ||
+                            (state !== "chosen" && !proposal)
+                          }
+                          onChange={(event) =>
+                            event.target.checked
+                              ? acceptProposals([piece])
+                              : choose(piece, undefined)
+                          }
+                        />
+                      </td>
+                      <td className="qc-grid-line">
+                        {lines ?? <span className="qc-cell-empty">—</span>}
+                      </td>
+                      {idCell(problem)}
+                      {tableColumns.map((column) =>
+                        identityCell(problem, column),
+                      )}
+                      <td className="qc-grid-nowrap">
+                        {width && height ? (
+                          `${width}×${height}`
+                        ) : problem.width && problem.height ? (
+                          `${problem.width}×${problem.height}`
+                        ) : (
+                          <span className="qc-cell-empty">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {date || <span className="qc-cell-empty">—</span>}
+                      </td>
+                      <td className="qc-grid-state">
+                        {stateChip(problem)}
+                        <button
+                          type="button"
+                          className="qc-link-button"
+                          aria-expanded={isOpen}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggle();
+                          }}
+                        >
+                          {isOpen
+                            ? "Cerrar"
+                            : state === "pending"
+                              ? "Decidir"
+                              : "Ver"}
+                          {isOpen ? (
+                            <ChevronUp size={13} aria-hidden />
+                          ) : (
+                            <ChevronDown size={13} aria-hidden />
+                          )}
+                        </button>
+                      </td>
+                    </tr>
+                    {isOpen && (
+                      <tr className="qc-grid-detail">
+                        <td colSpan={span}>{pieceDetail(problem)}</td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+          {!visible.length && (
+            <p className="qc-mapping-note qc-mapping-nomatch">
+              {query
+                ? `Ninguna pieza coincide con «${query}».`
+                : "No hay piezas con este problema."}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const steps = [
+    { id: "summary" as const, label: "Hallazgos", enabled: true },
+    {
+      id: "table" as const,
+      label: "Revisar en la tabla",
+      enabled: ordered.length > 0,
+    },
+    {
+      id: "changes" as const,
+      label: "Aplicar al CSV",
+      enabled: edits.length > 0,
+    },
+  ];
+  const stepOf =
+    screen === "table" || screen === "changes" ? screen : "summary";
 
   return (
     <section className="qc-mapping" aria-labelledby="qc-mapping-title">
@@ -2005,7 +2774,7 @@ export function MappingPanel({
                 : [
                     `${pendingCount} ${pendingCount === 1 ? "pendiente" : "pendientes"}`,
                     edits.length
-                      ? `${edits.length} ${edits.length === 1 ? "cambio elegido" : "cambios elegidos"}`
+                      ? `${edits.length} ${edits.length === 1 ? "cambio marcado" : "cambios marcados"}`
                       : "",
                     ready.excluded
                       ? `${ready.excluded} ${ready.excluded === 1 ? "excluida" : "excluidas"}`
@@ -2036,18 +2805,18 @@ export function MappingPanel({
           {reviewing ? (
             <span className="qc-loading inline" role="status">
               <LoaderCircle size={14} className="qc-spin" aria-hidden />
-              Revisando · {reviewing.done} de {reviewing.total}
+              IA revisando · {reviewing.done} de {reviewing.total}
             </span>
           ) : (
             reviewedCount > 0 && (
               <span className="qc-loading inline" role="status">
-                {reviewedCount} de {ready.problems.length} revisadas por Gemini
+                {reviewedCount} de {ready.problems.length} revisadas por IA
                 {(review?.failed.length ?? 0) > 0 &&
                   ` · ${review!.failed.length} con error`}
               </span>
             )
           )}
-          {reviewing ? (
+          {reviewing && (
             <button
               type="button"
               className="qc-button secondary small"
@@ -2058,22 +2827,6 @@ export function MappingPanel({
             >
               <Square size={13} aria-hidden /> Detener revisión
             </button>
-          ) : (
-            !complete && (
-              <button
-                type="button"
-                className="qc-button secondary small"
-                disabled={busy}
-                onClick={() => void askGemini()}
-              >
-                <Sparkles size={14} aria-hidden />
-                {!unreviewed.length
-                  ? "Volver a revisar con Gemini"
-                  : reviewedCount
-                    ? `Revisar ${unreviewed.length} ${unreviewed.length === 1 ? "pieza" : "piezas"} con Gemini`
-                    : "Revisar con Gemini"}
-              </button>
-            )
           )}
           <button
             type="button"
@@ -2092,10 +2845,27 @@ export function MappingPanel({
         </div>
       </header>
       {!complete && (
-        <p className="qc-mapping-note">
-          {reviewing &&
-            " Podés cerrar esta ventana mientras Gemini revisa las piezas."}
-        </p>
+        <nav className="qc-mapping-steps" aria-label="Pasos del mapeo">
+          {steps.map((step, i) => (
+            <Fragment key={step.id}>
+              {i > 0 && <span className="qc-mapping-steps-line" aria-hidden />}
+              <button
+                type="button"
+                disabled={!step.enabled}
+                aria-current={stepOf === step.id ? "step" : undefined}
+                onClick={() => setScreen(step.id)}
+              >
+                <span className="qc-mapping-steps-dot">{i + 1}</span>
+                {step.label}
+              </button>
+            </Fragment>
+          ))}
+          {reviewing && (
+            <span className="qc-mapping-steps-note">
+              Podés cerrar esta ventana mientras la IA revisa las piezas.
+            </span>
+          )}
+        </nav>
       )}
       {notice && (
         <div className="qc-callout success" role="status">
@@ -2110,168 +2880,32 @@ export function MappingPanel({
         </div>
       )}
 
-      <div className="qc-mapping-workspace">
-        <nav className="qc-mapping-list-pane" aria-label="Piezas para revisar">
-          {ordered.length > 0 && (
-            <div className="qc-mapping-list-head">
-              <label className="qc-search">
-                <Search size={14} aria-hidden />
-                <input
-                  type="search"
-                  value={query}
-                  placeholder="Buscar pieza"
-                  aria-label="Buscar pieza"
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-              </label>
-              {prefix && (
-                <p className="qc-mapping-prefix">
-                  Todas empiezan con <code>{prefix}</code>
-                </p>
-              )}
-            </div>
-          )}
-          <div className="qc-piece-groups" onKeyDown={moveInList}>
-            {ready.groups.map((group) => {
-              const pieces = group.pieces.filter(
-                (piece) => byPiece.has(piece) && matches(piece),
-              );
-              if (!pieces.length) return null;
-              return (
-                <div key={group.code} className="qc-piece-group">
-                  <h3>
-                    {statusName[group.code]}
-                    <span>{group.pieces.length}</span>
-                  </h3>
-                  <ul>
-                    {pieces.map((piece) => {
-                      const problem = byPiece.get(piece)!;
-                      const state = stateOf(piece);
-                      const active = piece === currentPiece;
-                      return (
-                        <li
-                          key={piece}
-                          className={`qc-piece${active ? " active" : ""}`}
-                        >
-                          <input
-                            type="checkbox"
-                            aria-label={`Marcar ${piece} para excluir`}
-                            title="Marcar para excluir del análisis"
-                            checked={state === "exclude"}
-                            disabled={busy}
-                            onChange={(event) =>
-                              toggleChosen(piece, event.target.checked)
-                            }
-                          />
-                          <button
-                            type="button"
-                            ref={(node) => {
-                              if (node) pieceButtons.current.set(piece, node);
-                              else pieceButtons.current.delete(piece);
-                            }}
-                            // One stop for the list: the arrows move inside it.
-                            tabIndex={
-                              active ||
-                              (piece === visible[0] &&
-                                !visible.includes(currentPiece ?? ""))
-                                ? 0
-                                : -1
-                            }
-                            aria-current={active || undefined}
-                            aria-keyshortcuts="ArrowUp ArrowDown"
-                            onClick={() => setView({ kind: "piece", piece })}
-                          >
-                            <span className="qc-piece-name">
-                              <Name text={stem(piece).slice(prefix.length)} />
-                            </span>
-                            <span className="qc-piece-meta">
-                              <span className={`qc-piece-state ${state}`}>
-                                {stateIcon(state)}
-                                {stateName[state]}
-                              </span>
-                              {problem.width && problem.height ? (
-                                <span>
-                                  {problem.width}×{problem.height}
-                                </span>
-                              ) : null}
-                              {scheduled.has(piece) &&
-                                !suggestions.has(piece) && (
-                                  <LoaderCircle
-                                    size={11}
-                                    className="qc-spin qc-piece-ai"
-                                    aria-label="Gemini la está revisando"
-                                  />
-                                )}
-                              {suggestions.get(piece)?.source === "ai" && (
-                                <Sparkles
-                                  size={11}
-                                  className="qc-piece-ai"
-                                  aria-label="Revisada por Gemini"
-                                />
-                              )}
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              );
-            })}
-            {!ordered.length && (
-              <p className="qc-mapping-done">
-                <CircleCheck size={16} aria-hidden />
-                Todas las piezas están vinculadas.
-              </p>
-            )}
-            {ordered.length > 0 && !ordered.some(matches) && (
-              <p className="qc-mapping-note qc-mapping-nomatch">
-                Ninguna pieza coincide con «{query}».
-              </p>
-            )}
-          </div>
-          {others.length > 0 && (
-            <div className="qc-mapping-others">
-              {others.map((item) => (
-                <button
-                  key={item.kind}
-                  type="button"
-                  aria-current={current?.kind === item.kind || undefined}
-                  onClick={() => setView({ kind: item.kind })}
-                >
-                  {item.label}
-                  <b>{item.count}</b>
-                </button>
-              ))}
-            </div>
-          )}
-        </nav>
-
-        <div className="qc-mapping-detail">
-          {current?.kind === "changes" ? (
-            changesDetail()
-          ) : current?.kind === "orphans" ||
-            current?.kind === "equivalences" ||
-            current?.kind === "exclusions" ? (
-            listDetail(current.kind)
-          ) : currentProblem ? (
-            pieceDetail(currentProblem)
-          ) : (
-            <div className="qc-mapping-empty">
-              <span className="qc-check-icon ok">
-                <Check size={16} aria-hidden />
-              </span>
-              <strong>Las {ready.total} piezas están listas</strong>
-              <p>
-                Cada pieza tiene su fila en el CSV y su pedido en la matriz
-                {ready.excluded
-                  ? `, o está excluida del análisis (${ready.excluded})`
-                  : ""}
-                .
-              </p>
-            </div>
-          )}
-        </div>
+      <div className="qc-mapping-screen">
+        {screen !== "summary" && screen !== "table" && (
+          <button
+            type="button"
+            className="qc-link-button qc-mapping-back"
+            onClick={() =>
+              setScreen(
+                screen === "changes" && ordered.length ? "table" : "summary",
+              )
+            }
+          >
+            <ArrowLeft size={13} aria-hidden />
+            {screen === "changes" && ordered.length
+              ? "Volver a la tabla"
+              : "Volver a los hallazgos"}
+          </button>
+        )}
+        {screen === "changes"
+          ? changesDetail()
+          : screen === "orphans" ||
+              screen === "equivalences" ||
+              screen === "exclusions"
+            ? listDetail(screen)
+            : screen === "table" && ordered.length
+              ? tableScreen()
+              : findingsScreen()}
       </div>
 
       {(chosen.length > 0 || edits.length > 0) && (
@@ -2321,9 +2955,11 @@ export function MappingPanel({
               <CircleCheck size={15} aria-hidden />
               <strong>
                 {edits.length}{" "}
-                {edits.length === 1 ? "cambio elegido" : "cambios elegidos"}
+                {edits.length === 1 ? "cambio marcado" : "cambios marcados"}
               </strong>
-              <span className="qc-mapping-bar-text">en «{ready.csv.name}»</span>
+              <span className="qc-mapping-bar-text">
+                Todavía no se escribieron en «{ready.csv.name}»
+              </span>
               <button
                 type="button"
                 className="qc-button ghost small"
@@ -2332,17 +2968,17 @@ export function MappingPanel({
                   dismissChoices();
                   setChecked(undefined);
                   setAuthorized(false);
-                  if (current?.kind === "changes") setView(undefined);
+                  if (screen === "changes") setScreen("table");
                 }}
               >
                 Descartar
               </button>
-              {current?.kind !== "changes" && (
+              {screen !== "changes" && (
                 <button
                   type="button"
                   className="qc-button primary small"
                   disabled={busy}
-                  onClick={() => setView({ kind: "changes" })}
+                  onClick={() => setScreen("changes")}
                 >
                   Revisar y aplicar
                   <ArrowRight size={14} aria-hidden />

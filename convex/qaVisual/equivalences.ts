@@ -6,17 +6,19 @@ import {
   query,
   type QueryCtx,
 } from "../_generated/server";
-import type { Doc, Id } from "../_generated/dataModel";
+import type { Doc } from "../_generated/dataModel";
 import { requireCampaign, requireQaAdmin } from "./access";
 import { queueSync, syncIsRunning } from "./campaignSnapshots";
 import type { LinkOverride } from "./model/contracts";
 import { equivalenceKey, IDENTITY_COLUMNS } from "./model/mapping";
+import { pieceKey } from "./model/normalize";
 
 /**
  * Equivalences between the CSV and the client's matrix (§5.5). When an identity column of the
  * CSV and of the matrix say the same with other words («BANNER HOR» and «Banner»), the team
- * may approve it for one campaign or for every campaign of the client instead of changing
- * the CSV. They are the only equivalences the linker knows: there are none in the code.
+ * may approve it instead of changing the CSV, for every piece of the campaign or only for one
+ * piece. An equivalence never applies to another campaign, not even of the same client. They
+ * are the only equivalences the linker knows: there are none in the code.
  */
 const MAX = 500;
 export const equivalence = v.object({
@@ -25,33 +27,21 @@ export const equivalence = v.object({
   matrixValue: v.string(),
 });
 
+/**
+ * Equivalences of the campaign. Rows approved before «for every campaign of the client» was
+ * removed (`client`) apply only to the campaign that approved them, as `campaign` rows.
+ */
 async function active(ctx: QueryCtx, campaign: Doc<"qaVisualCampaigns">) {
-  const own = await ctx.db
+  const rows = await ctx.db
     .query("qaVisualEquivalences")
     .withIndex("by_campaign", (q) => q.eq("campaignId", campaign._id))
     .take(MAX);
-  const clientId = campaign.client?.clientId;
-  const shared = clientId
-    ? await ctx.db
-        .query("qaVisualEquivalences")
-        .withIndex("by_client", (q) => q.eq("clientId", clientId))
-        .take(MAX)
-    : [];
-  const rows = new Map<
-    Id<"qaVisualEquivalences">,
-    Doc<"qaVisualEquivalences">
-  >();
-  for (const row of [...own, ...shared])
-    if (
-      !row.revokedAt &&
-      (row.scope === "client" ? row.clientId === clientId : true)
-    )
-      rows.set(row._id, row);
-  // A campaign-scoped row of another campaign never applies (by_client only finds client rows).
-  return [...rows.values()].filter(
-    (row) => row.scope === "client" || row.campaignId === campaign._id,
-  );
+  return rows.filter((row) => !row.revokedAt);
 }
+
+/** «Only this piece» needs the piece; a row without it applies to the whole campaign. */
+const pieceOf = (row: Doc<"qaVisualEquivalences">) =>
+  row.scope === "piece" && row.piece ? row.piece : undefined;
 
 /** Equivalences that apply to a campaign, as link overrides of the import and the check. */
 export const forCampaign = internalQuery({
@@ -59,14 +49,18 @@ export const forCampaign = internalQuery({
   handler: async (ctx, { campaignId }): Promise<LinkOverride[]> => {
     const campaign = await ctx.db.get(campaignId);
     if (!campaign) return [];
-    return (await active(ctx, campaign)).map((row) => ({
-      kind: "matrixEquivalence",
-      column: row.column,
-      from: row.csvValue,
-      to: row.matrixValue,
-      author: String(row.createdBy),
-      at: row._creationTime,
-    }));
+    return (await active(ctx, campaign)).map((row) => {
+      const piece = pieceOf(row);
+      return {
+        kind: "matrixEquivalence",
+        column: row.column,
+        from: row.csvValue,
+        to: row.matrixValue,
+        ...(piece ? { pieceKey: pieceKey(piece) } : {}),
+        author: String(row.createdBy),
+        at: row._creationTime,
+      };
+    });
   },
 });
 
@@ -77,16 +71,14 @@ export const list = query({
       draft: true,
     });
     return {
-      canShare: Boolean(campaign.client?.clientId),
       items: (await active(ctx, campaign)).map((row) => ({
         id: row._id,
-        scope: row.scope,
+        scope: pieceOf(row) ? ("piece" as const) : ("campaign" as const),
         column: row.column,
         csvValue: row.csvValue,
         matrixValue: row.matrixValue,
         piece: row.piece,
         at: row._creationTime,
-        fromOtherCampaign: row.campaignId !== campaign._id,
       })),
     };
   },
@@ -96,7 +88,7 @@ export const list = query({
 export const record = internalMutation({
   args: {
     campaignId: v.id("qaVisualCampaigns"),
-    scope: v.union(v.literal("campaign"), v.literal("client")),
+    scope: v.union(v.literal("campaign"), v.literal("piece")),
     piece: v.string(),
     items: v.array(equivalence),
   },
@@ -105,31 +97,29 @@ export const record = internalMutation({
     const campaign = await ctx.db.get(campaignId);
     if (!campaign || campaign.status === "archived")
       throw new ConvexError("La campaña ya no está disponible.");
-    const clientId = campaign.client?.clientId;
-    if (scope === "client" && !clientId)
-      throw new ConvexError(
-        "La campaña no tiene un cliente asignado: aprobá la equivalencia solo para esta campaña.",
-      );
+    if (scope === "piece" && !piece.trim())
+      throw new ConvexError("La equivalencia no es válida.");
     const columns = new Set<string>(IDENTITY_COLUMNS.map(([name]) => name));
     if (!items.length || items.some((item) => !columns.has(item.column)))
       throw new ConvexError("La equivalencia no es válida.");
     const current = await active(ctx, campaign);
     if (current.length + items.length > MAX)
       throw new ConvexError(`Se pueden aprobar hasta ${MAX} equivalencias.`);
-    const known = new Set(
-      current
-        .filter((row) => scope === "campaign" || row.scope === "client")
-        .map((row) => row.key),
-    );
+    // A row for the whole campaign already covers every piece; a piece row covers its piece.
+    const covers = (row: Doc<"qaVisualEquivalences">) => {
+      const own = pieceOf(row);
+      return own ? `${pieceKey(own)}|${row.key}` : row.key;
+    };
+    const known = new Set(current.map(covers));
     let added = 0;
     for (const item of items) {
       const key = equivalenceKey(item as Parameters<typeof equivalenceKey>[0]);
-      if (known.has(key)) continue;
-      known.add(key);
+      const mine = scope === "piece" ? `${pieceKey(piece)}|${key}` : key;
+      if (known.has(key) || known.has(mine)) continue;
+      known.add(mine);
       await ctx.db.insert("qaVisualEquivalences", {
         scope,
         campaignId,
-        ...(scope === "client" ? { clientId } : {}),
         column: item.column,
         csvValue: item.csvValue.trim(),
         matrixValue: item.matrixValue.trim(),

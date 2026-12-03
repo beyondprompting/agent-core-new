@@ -448,7 +448,15 @@ export const qaVisualTables = {
   // §5.5: a CSV value and a matrix value of an identity column that the team declared to say
   // the same, for one campaign or for every campaign of the client.
   qaVisualEquivalences: defineTable({
-    scope: v.union(v.literal("campaign"), v.literal("client")),
+    /**
+     * `campaign`: every piece of the campaign; `piece`: only `piece`. `client` rows were shared
+     * with every campaign of the client: they now apply only to the campaign that approved them.
+     */
+    scope: v.union(
+      v.literal("campaign"),
+      v.literal("piece"),
+      v.literal("client"),
+    ),
     campaignId: v.id("qaVisualCampaigns"),
     clientId: v.optional(v.id("corClients")),
     column: v.string(),

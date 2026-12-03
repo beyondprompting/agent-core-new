@@ -267,7 +267,7 @@ export async function reviewMapping(
     } catch (error) {
       console.warn("QA Visual: Gemini no pudo revisar el mapeo", error);
       notice =
-        "Gemini no pudo revisar las diferencias. Podés resolverlas eligiendo en el panel o intentar de nuevo.";
+        "La IA no pudo revisar las diferencias. Podés resolverlas a mano en la tabla o intentar de nuevo.";
     }
 
   const suggestions: MappingSuggestion[] = [];
@@ -414,6 +414,7 @@ export async function checkEquivalences(
   piece: string,
   order: string,
   equivalences: Equivalence[],
+  onlyPiece = false,
 ): Promise<{ error?: string }> {
   const loaded = await load(context);
   if ("error" in loaded) return { error: loaded.error };
@@ -422,6 +423,7 @@ export async function checkEquivalences(
     piece,
     order,
     equivalences,
+    onlyPiece,
     images: loaded.sources.images,
     matrix: loaded.sources.matrix,
     overrides: context.overrides,

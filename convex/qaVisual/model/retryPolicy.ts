@@ -41,5 +41,5 @@ export function terminalMessage(attempts: AttemptRecord[]) {
     return "El proveedor rechazó la imagen o la solicitud. Revisá la pieza y volvé a analizarla.";
   if (last?.code === "http_429")
     return "Se alcanzó el límite de uso del proveedor de IA. Reintentá las piezas fallidas en unos minutos.";
-  return "Gemini y el modelo de respaldo no pudieron completar la revisión.";
+  return "La IA no pudo completar la revisión, ni con el modelo de respaldo.";
 }

@@ -546,8 +546,9 @@ export const applyCsvFix = action({
 });
 
 /**
- * «Dicen lo mismo»: approves that the CSV and the matrix values of a piece are equivalent, for
- * the campaign or for every campaign of its client. Verified before saving; files untouched.
+ * «Son lo mismo»: approves that the CSV and the matrix values of a piece are equivalent, for
+ * every piece of the campaign or only for that piece. Never for other campaigns. Verified
+ * before saving; files untouched.
  */
 export const approveEquivalence = action({
   args: {
@@ -555,7 +556,8 @@ export const approveEquivalence = action({
     ...selection,
     piece: v.string(),
     order: v.string(),
-    scope: v.union(v.literal("campaign"), v.literal("client")),
+    /** `campaign`: every piece of this campaign; `piece`: only this piece. */
+    scope: v.union(v.literal("campaign"), v.literal("piece")),
     equivalences: v.array(equivalence),
   },
   handler: async (
@@ -566,17 +568,13 @@ export const approveEquivalence = action({
       return { error: "La equivalencia no es válida." };
     const target = await mappingTarget(ctx, undefined, campaignId);
     if ("error" in target) return { error: target.error };
-    if (scope === "client" && !target.campaign?.client?.clientId)
-      return {
-        error:
-          "La campaña no tiene un cliente asignado: aprobá la equivalencia solo para esta campaña.",
-      };
     try {
       const checked = await checkEquivalences(
         { ...target, selection: chosen },
         piece,
         order,
         equivalences as Equivalence[],
+        scope === "piece",
       );
       if (checked.error) return checked;
     } catch (error) {

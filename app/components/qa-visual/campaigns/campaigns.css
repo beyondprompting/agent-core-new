@@ -1207,29 +1207,6 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
   font-size: 12px;
   line-height: 1.4;
 }
-.qa-campaigns .qc-mapping-workspace {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
-  border: 1px solid var(--qc-line);
-  border-radius: 12px;
-  overflow: hidden;
-}
-.qa-campaigns .qc-mapping-list-pane {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-right: 1px solid var(--qc-line);
-  background: var(--qc-background);
-}
-.qa-campaigns .qc-mapping-list-head {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 10px 8px;
-  border-bottom: 1px solid var(--qc-line);
-}
 .qa-campaigns .qc-search {
   display: flex;
   align-items: center;
@@ -1254,14 +1231,6 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
   color: var(--qc-text);
   font-size: 12.5px;
 }
-.qa-campaigns .qc-mapping-prefix {
-  color: var(--qc-subtle);
-  font-size: 11px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.qa-campaigns .qc-mapping-prefix code,
-.qa-campaigns .qc-piece-name,
 .qa-campaigns .qc-detail-name,
 .qa-campaigns .qc-option-id,
 .qa-campaigns .qc-rows code,
@@ -1269,103 +1238,6 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
 .qa-campaigns .qc-compare tbody th {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-.qa-campaigns .qc-piece-groups {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 6px 10px;
-}
-.qa-campaigns .qc-piece-group h3 {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 8px 6px;
-  background: var(--qc-background);
-  color: var(--qc-muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-.qa-campaigns .qc-piece-group h3 span {
-  font-weight: 650;
-  color: var(--qc-subtle);
-}
-.qa-campaigns .qc-piece-group ul {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.qa-campaigns .qc-piece {
-  display: flex;
-  align-items: flex-start;
-  gap: 2px;
-  border-radius: 8px;
-}
-.qa-campaigns .qc-piece > input {
-  margin: 10px 2px 0 6px;
-  accent-color: var(--qc-primary);
-  cursor: pointer;
-}
-.qa-campaigns .qc-piece > button {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  text-align: left;
-}
-.qa-campaigns .qc-piece > button:hover {
-  background: color-mix(in srgb, var(--qc-surface) 70%, transparent);
-}
-.qa-campaigns .qc-piece.active > button {
-  background: var(--qc-surface);
-  box-shadow:
-    inset 0 0 0 1px var(--qc-primary-medium),
-    0 1px 2px #0000000a;
-}
-.qa-campaigns .qc-piece-name {
-  color: var(--qc-text);
-  font-size: 11.5px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.qa-campaigns .qc-piece-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  color: var(--qc-subtle);
-  font-size: 11px;
-}
-.qa-campaigns .qc-piece-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  font-weight: 600;
-}
-.qa-campaigns .qc-piece-state.pending {
-  color: var(--qc-warning);
-}
-.qa-campaigns .qc-piece-state.chosen {
-  color: var(--qc-primary);
-}
-.qa-campaigns .qc-piece-state.approve {
-  color: var(--qc-info);
-}
-.qa-campaigns .qc-piece-state.exclude {
-  color: var(--qc-muted);
-}
-.qa-campaigns .qc-piece-ai {
-  color: var(--qc-primary);
-}
-.qa-campaigns .qc-mapping-done,
 .qa-campaigns .qc-mapping-nomatch {
   display: flex;
   align-items: center;
@@ -1376,48 +1248,6 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
 }
 .qa-campaigns .qc-mapping-nomatch {
   color: var(--qc-muted);
-}
-.qa-campaigns .qc-mapping-others {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 6px;
-  border-top: 1px solid var(--qc-line);
-}
-.qa-campaigns .qc-mapping-others button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  color: var(--qc-muted);
-  font-size: 12px;
-  font-weight: 600;
-  text-align: left;
-}
-.qa-campaigns .qc-mapping-others button:hover {
-  color: var(--qc-text);
-}
-.qa-campaigns .qc-mapping-others button[aria-current="true"] {
-  background: var(--qc-surface);
-  color: var(--qc-text);
-  box-shadow: inset 0 0 0 1px var(--qc-line);
-}
-.qa-campaigns .qc-mapping-others b {
-  min-width: 22px;
-  padding: 1px 6px;
-  border-radius: 9px;
-  background: var(--qc-surface);
-  box-shadow: inset 0 0 0 1px var(--qc-line);
-  font-size: 11px;
-  text-align: center;
-}
-.qa-campaigns .qc-mapping-detail {
-  min-height: 0;
-  overflow-y: auto;
-  padding: 20px 24px 22px;
-  background: var(--qc-surface);
 }
 .qa-campaigns .qc-detail {
   display: flex;
@@ -2215,17 +2045,6 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
   margin: 0;
 }
 @media (max-width: 860px) {
-  .qa-campaigns .qc-mapping-workspace {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(160px, 34%) minmax(0, 1fr);
-  }
-  .qa-campaigns .qc-mapping-list-pane {
-    border-right: 0;
-    border-bottom: 1px solid var(--qc-line);
-  }
-  .qa-campaigns .qc-mapping-detail {
-    padding: 16px;
-  }
   .qa-campaigns .qc-options.two {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2267,4 +2086,561 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
 .qa-campaigns .qc-unlinked b {
   color: var(--qc-warning);
   font-weight: 650;
+}
+
+/* Mapping (§5.5): «Hallazgos», then the table of the CSV, then the changes to apply. */
+.qa-campaigns .qc-tag.danger {
+  background: var(--qc-danger-bg);
+  color: var(--qc-danger);
+}
+.qa-campaigns .qc-mapping-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 6px 8px;
+}
+.qa-campaigns .qc-mapping-steps button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--qc-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.qa-campaigns .qc-mapping-steps button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.qa-campaigns .qc-mapping-steps button:not(:disabled):hover {
+  background: var(--qc-hover);
+}
+.qa-campaigns .qc-mapping-steps button[aria-current="step"] {
+  color: var(--qc-text);
+}
+.qa-campaigns .qc-mapping-steps-dot {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--qc-background);
+  box-shadow: inset 0 0 0 1px var(--qc-line);
+  font-size: 11px;
+}
+.qa-campaigns
+  .qc-mapping-steps
+  button[aria-current="step"]
+  .qc-mapping-steps-dot {
+  background: var(--qc-primary);
+  box-shadow: none;
+  color: #fff;
+}
+html.dark
+  .qa-campaigns
+  .qc-mapping-steps
+  button[aria-current="step"]
+  .qc-mapping-steps-dot {
+  color: #15122e;
+}
+.qa-campaigns .qc-mapping-steps-line {
+  width: 24px;
+  height: 1px;
+  background: var(--qc-line);
+}
+.qa-campaigns .qc-mapping-steps-note {
+  flex: 1 1 260px;
+  color: var(--qc-subtle);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: right;
+}
+.qa-campaigns .qc-mapping-screen {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 18px 20px;
+  border: 1px solid var(--qc-line);
+  border-radius: 12px;
+  background: var(--qc-surface);
+}
+.qa-campaigns .qc-mapping-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin: 0;
+}
+
+/* «Hallazgos» */
+.qa-campaigns .qc-findings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.qa-campaigns .qc-findings-head h3 {
+  font-size: 15px;
+  font-weight: 650;
+}
+.qa-campaigns .qc-findings-head p {
+  margin-top: 3px;
+  color: var(--qc-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  max-width: 720px;
+}
+.qa-campaigns .qc-findings-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--qc-line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.qa-campaigns .qc-finding {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px 14px;
+  padding: 14px 16px;
+}
+.qa-campaigns .qc-finding + .qc-finding {
+  border-top: 1px solid var(--qc-line);
+}
+.qa-campaigns .qc-finding-count {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.qa-campaigns .qc-finding-count.danger {
+  color: var(--qc-danger);
+}
+.qa-campaigns .qc-finding-count.warn {
+  color: var(--qc-warning);
+}
+.qa-campaigns .qc-finding-body strong {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.qa-campaigns .qc-finding-body p {
+  margin-top: 2px;
+  color: var(--qc-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.qa-campaigns .qc-finding-body .qc-finding-progress {
+  margin-top: 6px;
+  color: var(--qc-text);
+  font-weight: 550;
+}
+.qa-campaigns .qc-finding-patterns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.qa-campaigns .qc-finding-patterns li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--qc-primary-soft);
+  font-size: 12px;
+}
+.qa-campaigns .qc-finding-patterns li > svg {
+  flex-shrink: 0;
+  color: var(--qc-primary);
+}
+.qa-campaigns .qc-finding-patterns li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.qa-campaigns .qc-finding-patterns .qc-link-button {
+  margin: 0;
+}
+.qa-campaigns .qc-finding-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 190px;
+}
+.qa-campaigns .qc-finding-actions .qc-button {
+  justify-content: center;
+}
+.qa-campaigns .qc-findings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.qa-campaigns .qc-findings-others {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.qa-campaigns .qc-findings-others .qc-link-button {
+  margin: 0;
+}
+.qa-campaigns .qc-findings-others b {
+  margin-left: 4px;
+  color: var(--qc-text);
+}
+.qa-campaigns .qc-mapping-screen .qc-mapping-empty .qc-findings-others {
+  margin-top: 10px;
+  justify-content: center;
+}
+
+/* The table of the CSV */
+.qa-campaigns .qc-grid-screen {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.qa-campaigns .qc-grid-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.qa-campaigns .qc-grid-tools .qc-search {
+  width: 220px;
+}
+.qa-campaigns .qc-grid-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.qa-campaigns .qc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.qa-campaigns .qc-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--qc-background);
+  box-shadow: inset 0 0 0 1px var(--qc-line);
+  color: var(--qc-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.qa-campaigns .qc-chips button[aria-pressed="true"] {
+  background: var(--qc-primary-soft);
+  box-shadow: inset 0 0 0 1px var(--qc-primary-medium);
+  color: var(--qc-primary);
+}
+.qa-campaigns .qc-chips b {
+  color: inherit;
+  font-weight: 700;
+}
+.qa-campaigns .qc-grid-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--qc-muted);
+  font-size: 11.5px;
+}
+.qa-campaigns .qc-grid-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.qa-campaigns .qc-grid-legend i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+.qa-campaigns .qc-grid-legend i.proposal {
+  background: var(--qc-primary-soft);
+  box-shadow: inset 0 0 0 1px var(--qc-primary);
+}
+.qa-campaigns .qc-grid-legend i.change {
+  background: var(--qc-success-bg);
+  box-shadow: inset 2px 0 0 var(--qc-success);
+}
+.qa-campaigns .qc-grid-legend i.differs {
+  background: var(--qc-warning-bg);
+  box-shadow: inset 2px 0 0 var(--qc-warning);
+}
+.qa-campaigns .qc-grid-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--qc-line);
+  border-radius: 10px;
+}
+.qa-campaigns .qc-grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.qa-campaigns .qc-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--qc-line);
+  background: var(--qc-background);
+  color: var(--qc-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.qa-campaigns .qc-grid td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--qc-line);
+  vertical-align: top;
+  line-height: 1.4;
+}
+.qa-campaigns .qc-grid-row {
+  cursor: pointer;
+}
+.qa-campaigns .qc-grid-row:hover > td {
+  background-color: var(--qc-hover);
+}
+.qa-campaigns .qc-grid-row.open > td {
+  border-bottom-color: transparent;
+  background-color: var(--qc-hover);
+}
+.qa-campaigns .qc-grid .qc-grid-check {
+  width: 34px;
+  padding-right: 0;
+}
+.qa-campaigns .qc-grid-check input {
+  margin: 2px 0 0;
+  accent-color: var(--qc-primary);
+}
+.qa-campaigns .qc-grid-line {
+  color: var(--qc-muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.qa-campaigns .qc-grid-nowrap {
+  white-space: nowrap;
+}
+.qa-campaigns .qc-cell-id {
+  min-width: 320px;
+}
+.qa-campaigns .qc-cell-id code {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.qa-campaigns .qc-grid td.proposal {
+  background: var(--qc-primary-soft);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--qc-primary) 55%, transparent);
+}
+.qa-campaigns .qc-grid td.change {
+  background: var(--qc-success-bg);
+  box-shadow: inset 2px 0 0 var(--qc-success);
+}
+.qa-campaigns .qc-grid td.differs {
+  background: var(--qc-warning-bg);
+  box-shadow: inset 2px 0 0 var(--qc-warning);
+  font-weight: 600;
+}
+.qa-campaigns .qc-cell-why {
+  display: block;
+  margin-top: 4px;
+  color: var(--qc-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.qa-campaigns td.differs .qc-cell-why {
+  color: var(--qc-warning);
+}
+.qa-campaigns .qc-cell-empty {
+  color: var(--qc-subtle);
+}
+.qa-campaigns .qc-grid-state {
+  min-width: 150px;
+}
+.qa-campaigns .qc-grid-state .qc-tag {
+  white-space: nowrap;
+}
+.qa-campaigns .qc-grid-state .qc-link-button {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 6px 0 0;
+}
+.qa-campaigns .qc-grid-detail > td {
+  padding: 4px 18px 18px 44px;
+  background: var(--qc-hover);
+  cursor: default;
+}
+.qa-campaigns .qc-grid-detail .qc-detail {
+  max-width: 820px;
+  gap: 14px;
+}
+.qa-campaigns .qc-grid-detail .qc-detail-nav {
+  justify-content: flex-end;
+}
+.qa-campaigns .qc-grid-detail .qc-detail-nav > span {
+  margin-right: auto;
+}
+.qa-campaigns .qc-cell-change {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.qa-campaigns .qc-cell-change.mono {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.qa-campaigns .qc-cell-before {
+  color: var(--qc-subtle);
+  font-size: 0.92em;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.qa-campaigns .qc-cell-before del {
+  background: var(--qc-danger-bg);
+  color: var(--qc-danger);
+  border-radius: 3px;
+  text-decoration: inherit;
+}
+.qa-campaigns .qc-cell-after ins {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--qc-success-bg);
+  color: var(--qc-success);
+  font-weight: 650;
+  text-decoration: none;
+}
+.qa-campaigns .qc-cell-before em,
+.qa-campaigns .qc-cell-after em {
+  color: var(--qc-subtle);
+}
+
+/* «Son lo mismo» / «Cambiar el CSV» / «No es este pedido» */
+.qa-campaigns .qc-ways {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.qa-campaigns .qc-way {
+  border: 1px solid var(--qc-line);
+  border-radius: 10px;
+  background: var(--qc-surface);
+}
+.qa-campaigns .qc-way.on {
+  border-color: color-mix(in srgb, var(--qc-primary) 60%, var(--qc-line));
+  background: var(--qc-primary-soft);
+}
+.qa-campaigns .qc-way > button {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--qc-text);
+  text-align: left;
+  cursor: pointer;
+}
+.qa-campaigns .qc-way > button:disabled {
+  cursor: default;
+}
+.qa-campaigns .qc-way b {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.qa-campaigns .qc-way small {
+  display: block;
+  margin-top: 2px;
+  color: var(--qc-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.qa-campaigns .qc-way-dot {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--qc-subtle);
+}
+.qa-campaigns .qc-way.on .qc-way-dot {
+  box-shadow:
+    inset 0 0 0 1.5px var(--qc-primary),
+    inset 0 0 0 4px var(--qc-surface),
+    inset 0 0 0 8px var(--qc-primary);
+}
+.qa-campaigns .qc-way-more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 12px 12px 36px;
+}
+.qa-campaigns ul.qc-way-more {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.qa-campaigns .qc-segmented {
+  display: inline-flex;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--qc-line);
+  background: var(--qc-surface);
+  overflow: hidden;
+}
+.qa-campaigns .qc-segmented button {
+  padding: 6px 11px;
+  border: 0;
+  background: transparent;
+  color: var(--qc-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.qa-campaigns .qc-segmented button[aria-checked="true"] {
+  background: var(--qc-primary);
+  color: #fff;
+}
+html.dark .qa-campaigns .qc-segmented button[aria-checked="true"] {
+  color: #15122e;
+}
+@media (max-width: 760px) {
+  .qa-campaigns .qc-finding {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+  .qa-campaigns .qc-finding-actions {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .qa-campaigns .qc-mapping-steps-note {
+    text-align: left;
+  }
 }

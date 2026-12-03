@@ -316,6 +316,19 @@ test("a value written differently in the CSV and the matrix is shown with the cl
       ["matrix_missing", [images[2].name]],
     ],
   );
+  // Approved only for one piece: the other post keeps its difference.
+  const pieces = (r: typeof report) => r.problems.map((p) => p.piece);
+  const onlyOne = mappingReport({
+    images,
+    csvText: text,
+    matrix,
+    overrides: [{ ...postEquivalence, pieceKey: pieceKey(images[0].name) }],
+  });
+  assert.ok(pieces(report).length - pieces(approved).length > 1);
+  assert.deepEqual(
+    pieces(onlyOne),
+    pieces(report).filter((p) => p !== images[0].name),
+  );
 });
 
 test("an equivalence is approved only when the piece links to the chosen order", () => {
@@ -327,6 +340,16 @@ test("an equivalence is approved only when the piece links to the chosen order",
       piece: images[0].name,
       order: "6",
       equivalences: [postValues],
+    }),
+    { ok: true },
+  );
+  assert.deepEqual(
+    verifyEquivalences({
+      ...base,
+      piece: images[0].name,
+      order: "6",
+      equivalences: [postValues],
+      onlyPiece: true,
     }),
     { ok: true },
   );

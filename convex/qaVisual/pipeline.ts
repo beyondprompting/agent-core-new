@@ -57,7 +57,7 @@ export async function processPiece(
   await step.runMutation(update, {
     reviewId,
     status: "failed",
-    error: "Gemini y OpenAI no pudieron completar la revisión.",
+    error: "La IA no pudo completar la revisión.",
   });
 }
 

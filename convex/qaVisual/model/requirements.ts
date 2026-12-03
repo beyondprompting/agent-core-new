@@ -138,6 +138,10 @@ export function linkOrders(
 } {
   const { orders, dateColumn } = matrixOrders(matrix);
   const identity = identityOf(production);
+  // An equivalence approved for one piece only links that piece.
+  overrides = overrides.filter(
+    (o) => !o.pieceKey || o.pieceKey === pieceKey(fileName),
+  );
   let matched = orders.filter((order) =>
     IDENTITY_COLUMNS.every(([name]) =>
       sameIdentity(name, identity[name], order.values[name], overrides),

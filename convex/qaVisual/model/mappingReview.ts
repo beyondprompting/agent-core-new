@@ -80,7 +80,10 @@ export const mappingChoice = v.object({
   order: v.optional(v.string()),
   orderHash: v.optional(v.string()),
   mode: v.optional(v.union(v.literal("csv"), v.literal("same"))),
-  scope: v.optional(v.union(v.literal("campaign"), v.literal("client"))),
+  /** `client` comes from choices saved before equivalences were per campaign. */
+  scope: v.optional(
+    v.union(v.literal("campaign"), v.literal("piece"), v.literal("client")),
+  ),
   dismissed: v.optional(v.string()),
 });
 export type MappingChoice = Infer<typeof mappingChoice>;
@@ -254,15 +257,15 @@ export function checkAnswer(
 ): AnswerCheck {
   const deps = answer.deps;
   if (!deps || deps.version !== REVIEW_INPUT_VERSION)
-    return outdated("Gemini revisó esta pieza con una versión anterior.");
+    return outdated("La IA revisó esta pieza con una versión anterior.");
   const now = reviewDepsOf(problem, freeRows);
   if (deps.piece !== now.piece)
-    return outdated("La pieza cambió de estado desde la revisión de Gemini.");
+    return outdated("La pieza cambió de estado desde la revisión de la IA.");
   if (!sameList(deps.own, now.own))
     return outdated(
       problem.status === "csv_duplicate"
-        ? "Cambiaron las filas con su ID_PIEZA desde la revisión de Gemini."
-        : `Cambió su fila del CSV (línea ${problem.csvLines?.[0] ?? "?"}) desde la revisión de Gemini.`,
+        ? "Cambiaron las filas con su ID_PIEZA desde la revisión de la IA."
+        : `Cambió su fila del CSV (línea ${problem.csvLines?.[0] ?? "?"}) desde la revisión de la IA.`,
     );
   if (!isRowProblem(problem.status)) {
     if (answer.order !== undefined) {
@@ -270,7 +273,7 @@ export function checkAnswer(
       const is = now.orders.find((o) => o.row === answer.order);
       if (!was || !is || was.hash !== is.hash)
         return outdated(
-          `Cambió el pedido de la fila ${answer.order} de la matriz desde la revisión de Gemini.`,
+          `Cambió el pedido de la fila ${answer.order} de la matriz desde la revisión de la IA.`,
         );
       return { current: true };
     }
@@ -279,7 +282,7 @@ export function checkAnswer(
     return sameList(list(deps), list(now))
       ? { current: true }
       : outdated(
-          "Cambiaron los pedidos parecidos de la matriz desde la revisión de Gemini.",
+          "Cambiaron los pedidos parecidos de la matriz desde la revisión de la IA.",
         );
   }
   let csvLine: number | undefined;
@@ -288,7 +291,7 @@ export function checkAnswer(
     csvLine = chosen && locateRow(freeRows, chosen.line, chosen.hash);
     if (csvLine === undefined)
       return outdated(
-        `La fila que eligió Gemini (línea ${answer.csvLine}) cambió o ya no está libre.`,
+        `La fila que eligió la IA (línea ${answer.csvLine}) cambió o ya no está libre.`,
       );
   }
   // A free row the model did not see, ranked where it would have been offered: new or changed.
@@ -304,7 +307,7 @@ export function checkAnswer(
     if (!above) break;
     if (!seen.has(rowHash(item.row.values)))
       return outdated(
-        `La fila de la línea ${item.row.csvLine} es nueva o cambió desde la revisión de Gemini.`,
+        `La fila de la línea ${item.row.csvLine} es nueva o cambió desde la revisión de la IA.`,
       );
   }
   return { current: true, ...(csvLine !== undefined ? { csvLine } : {}) };
