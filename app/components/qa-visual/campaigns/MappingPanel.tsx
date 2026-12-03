@@ -803,7 +803,7 @@ export function MappingPanel({
   };
   /** The next piece still pending after `piece`, in the order of the table. */
   const nextPendingAfter = (piece: string) => {
-    const list = visible.includes(piece) ? visible : ordered;
+    const list = sorted.includes(piece) ? sorted : ordered;
     const at = list.indexOf(piece);
     return [...list.slice(at + 1), ...list.slice(0, at)].find(
       (p) => p !== piece && stateOf(p) === "pending",
@@ -2056,6 +2056,22 @@ export function MappingPanel({
     }
     return undefined;
   };
+  /** The line of the CSV a piece is shown at: its row, or the row it would take. */
+  const lineOf = (problem: Problem) => {
+    if (problem.status === "csv_missing") return shownRow(problem)?.csvLine;
+    const chosenLine = choices[problem.piece]?.csvLine;
+    const lines = problem.csvLines ?? [];
+    return chosenLine !== undefined && lines.includes(chosenLine)
+      ? chosenLine
+      : lines.length
+        ? Math.min(...lines)
+        : undefined;
+  };
+  // The table follows the CSV: by line, and the pieces without a row at the end.
+  const sorted = visible
+    .map((piece, i) => ({ piece, i, line: lineOf(byPiece.get(piece)!) }))
+    .sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity) || a.i - b.i)
+    .map(({ piece }) => piece);
   const valuesOf = (problem: Problem) =>
     problem.status === "matrix_missing" || problem.status === "matrix_ambiguous"
       ? problem.csv
@@ -2621,7 +2637,7 @@ export function MappingPanel({
               </tr>
             </thead>
             <tbody>
-              {visible.map((piece) => {
+              {sorted.map((piece) => {
                 const problem = byPiece.get(piece)!;
                 const state = stateOf(piece);
                 const proposal = proposalOf(piece);
