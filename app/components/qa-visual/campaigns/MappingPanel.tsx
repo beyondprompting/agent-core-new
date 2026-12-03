@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -420,6 +421,64 @@ export function MappingPanel({
     if (screen === "table" && open)
       tableRows.current.get(open.piece)?.scrollIntoView({ block: "nearest" });
   }, [screen, open]);
+  // The panel of a cell floats over the table, under its cell (or above it, if it does not
+  // fit below): the rows keep their place.
+  const gridWrap = useRef<HTMLDivElement>(null);
+  const cellPop = useRef<HTMLDivElement>(null);
+  const [popAt, setPopAt] = useState<{ top: number; left: number }>();
+  useLayoutEffect(() => {
+    const wrap = gridWrap.current;
+    const pop = cellPop.current;
+    if (!open || !wrap || !pop) {
+      if (popAt) setPopAt(undefined);
+      return;
+    }
+    const anchor =
+      wrap.querySelector<HTMLElement>(
+        `[data-cell-key="${CSS.escape(`${open.piece}|${open.cell}`)}"]`,
+      ) ?? tableRows.current.get(open.piece);
+    if (!anchor) return;
+    const a = anchor.getBoundingClientRect();
+    const w = wrap.getBoundingClientRect();
+    const height = pop.offsetHeight;
+    const below = a.bottom - w.top + wrap.scrollTop + 4;
+    const above = a.top - w.top + wrap.scrollTop - height - 4;
+    const top =
+      a.bottom + height + 8 > w.bottom && above >= wrap.scrollTop
+        ? above
+        : below;
+    const left = Math.max(
+      8,
+      Math.min(
+        a.left - w.left + wrap.scrollLeft,
+        wrap.scrollLeft + wrap.clientWidth - pop.offsetWidth - 8,
+      ),
+    );
+    if (popAt?.top !== top || popAt?.left !== left) setPopAt({ top, left });
+  });
+  // A click outside the panel, or Escape, closes it.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (
+        !target ||
+        cellPop.current?.contains(target) ||
+        target.closest("[data-cell], .qc-grid-row, .qc-mapping-bars")
+      )
+        return;
+      setOpen(undefined);
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(undefined);
+    };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   const ready = mapping.status === "ready" ? mapping : undefined;
   // Runs, answers and choices belong to the campaign and its sources, not to a Drive version
   // of the CSV: each answer and each choice is checked against the current rows.
@@ -2455,6 +2514,7 @@ export function MappingPanel({
   /** A cell that opens its own small panel to fix it. */
   const cellProps = (piece: string, cell: string) => ({
     "data-cell": "",
+    "data-cell-key": `${piece}|${cell}`,
     "data-open": isOpenCell(piece, cell) ? "" : undefined,
     title: "Tocá para corregir",
     onClick: (event: { stopPropagation: () => void }) => {
@@ -2601,7 +2661,6 @@ export function MappingPanel({
     }));
     const missing = visible.filter(isUnreviewed);
     const proposals = openProposals(visible);
-    const span = 6 + tableColumns.length;
     return (
       <div className="qc-grid-screen">
         <div className="qc-grid-tools">
@@ -2678,7 +2737,7 @@ export function MappingPanel({
             Nada se escribe en el CSV hasta que confirmes en «Aplicar al CSV».
           </span>
         </p>
-        <div className="qc-grid-wrap">
+        <div className="qc-grid-wrap" ref={gridWrap}>
           <table className="qc-grid">
             <thead>
               <tr>
@@ -2802,18 +2861,26 @@ export function MappingPanel({
                         </button>
                       </td>
                     </tr>
-                    {isOpen && (
-                      <tr className="qc-grid-detail">
-                        <td colSpan={span}>
-                          {cellDetail(problem, open!.cell)}
-                        </td>
-                      </tr>
-                    )}
                   </Fragment>
                 );
               })}
             </tbody>
           </table>
+          {open && sorted.includes(open.piece) && (
+            <div
+              ref={cellPop}
+              className="qc-cellpop"
+              role="dialog"
+              aria-label="Corregir la celda"
+              style={
+                popAt
+                  ? { top: popAt.top, left: popAt.left }
+                  : { top: 0, left: 0, visibility: "hidden" }
+              }
+            >
+              {cellDetail(byPiece.get(open.piece)!, open.cell)}
+            </div>
+          )}
           {!visible.length && (
             <p className="qc-mapping-note qc-mapping-nomatch">
               {query
