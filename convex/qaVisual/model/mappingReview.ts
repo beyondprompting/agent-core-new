@@ -9,7 +9,7 @@ export const REVIEW_BATCH = 5;
  */
 export const ROWS_PER_PIECE = 8;
 /** Changes when what the model receives or how it is asked changes: old answers expire. */
-export const REVIEW_INPUT_VERSION = 2;
+export const REVIEW_INPUT_VERSION = 3;
 
 export const mappingSources = v.object({
   excelFileId: v.optional(v.string()),
@@ -167,6 +167,16 @@ function ranked(problem: DepsProblem, freeRows: KeyRow[]) {
     freeRowSize,
   );
 }
+
+/**
+ * Whether a saved answer is about the kind of problem the piece has now: the row of the piece
+ * (it was offered rows) or its order. When the piece got its row, an answer that proposed it is
+ * about a solved problem, not an outdated one.
+ */
+export const answerFits = (
+  deps: ReviewDeps | undefined,
+  status: MappingProblem["status"],
+) => !deps || deps.offered.length > 0 === isRowProblem(status);
 
 /** {@link reviewDeps} of a piece with the current data of the panel or of the review. */
 export function reviewDepsOf(

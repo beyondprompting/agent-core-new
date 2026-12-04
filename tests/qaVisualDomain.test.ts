@@ -419,3 +419,56 @@ test("manual offer selection overrides automatic matching and aliases require co
   );
   assert.ok(data.issues.some((i) => i.code === "offer_manual"));
 });
+
+const withCells = (cells: Record<string, string>) => ({
+  ...matrix,
+  cells: [
+    ...matrix.cells.filter(
+      (c) => !(`${c.sheet}!${c.cell}` in cells) && !(c.cell in cells),
+    ),
+    ...Object.entries(cells).map(([key, text]) => {
+      const [sheet, cell] = key.includes("!")
+        ? key.split("!")
+        : ["PRODUCCION", key];
+      return { sheet: sheet as "PRODUCCION", cell, text };
+    }),
+  ],
+});
+const legend = {
+  "LEYENDA!C11": "Post Estático: 1080 x 1080\nStories Estática: 1080 x 1920",
+};
+
+test("LEYENDA sizes are compared only with static posts and stories", () => {
+  const banner = buildRequirements(
+    withCells({ ...legend, E6: "Banner", I6: "300", J6: "250" }),
+    "BANNER_300X250px_HOY.png",
+    { ...production, format: "Banner", width: 300, height: 250 },
+  );
+  assert.ok(
+    !banner.issues.some((i) => i.code === "dimensions_legend_conflict"),
+  );
+  assert.equal(
+    banner.requirements.find((r) => r.ruleId === "dimensions")?.status,
+    "ready",
+  );
+  const post = buildRequirements(
+    withCells({ ...legend, I6: "1200", J6: "1200" }),
+    name,
+    { ...production, width: 1200, height: 1200 },
+  );
+  assert.ok(post.issues.some((i) => i.code === "dimensions_legend_conflict"));
+});
+
+test("an order and a CSV row without an offer do not ask for product, price or date", () => {
+  const { requirements, issues } = buildRequirements(
+    withCells({ K6: "", L6: "" }),
+    "LOGO_96X96px.png",
+    { ...production, product: "", price: "", dateAsset: "" },
+  );
+  assert.ok(!issues.some((i) => i.code.startsWith("offer_")));
+  for (const id of ["product", "price", "date"])
+    assert.equal(
+      requirements.find((r) => r.ruleId === id)?.status,
+      "notRequested",
+    );
+});

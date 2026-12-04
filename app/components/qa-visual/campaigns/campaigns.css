@@ -465,6 +465,20 @@ html.dark .qa-campaigns .qc-button.danger {
   background: var(--qc-success-bg);
   color: var(--qc-success);
 }
+.qa-campaigns .qc-callout-list {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.qa-campaigns .qc-callout-list summary {
+  cursor: pointer;
+}
+.qa-campaigns .qc-callout-list ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .qa-campaigns .qc-callout > p {
   color: var(--qc-text);
 }

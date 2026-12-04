@@ -105,7 +105,7 @@ export type LinkOverride = {
   at?: number;
 };
 export const ANALYSIS_POLICY_VERSION = "qa-visual-5";
-export const PARSER_VERSION = 6;
+export const PARSER_VERSION = 7;
 
 export function structuredRequirements(input: {
   requirements?: ({ ruleId: string } | { id: string })[];

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
+  answerFits,
   checkAnswer,
   orderHash,
   placeChoice,
@@ -41,7 +42,9 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { campaignError } from "@/app/lib/qa-visual/campaign-model";
 import {
+  codeRowFor,
   foldName as fold,
+  nameDate,
   nameWords as words,
   rankRows,
 } from "@/convex/qaVisual/model/similarity";
@@ -186,6 +189,39 @@ function download(name: string, content: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * What the verification says is left for after applying, one message per state: «Después de
+ * este cambio «X» todavía queda sin pedido en la matriz» for 66 pieces is one message with the
+ * list of the pieces, not 66.
+ */
+function nextSteps(messages: string[]) {
+  const groups = new Map<string, string[]>();
+  const other: string[] = [];
+  for (const message of messages) {
+    const match = /^Después de este cambio «(.+)» todavía queda (.+)\.$/.exec(
+      message,
+    );
+    if (!match) other.push(message);
+    else groups.set(match[2], [...(groups.get(match[2]) ?? []), match[1]]);
+  }
+  return [
+    ...[...groups].map(([state, pieces]) =>
+      pieces.length === 1
+        ? {
+            key: state,
+            text: `Después de este cambio «${pieces[0]}» todavía queda ${state}.`,
+            items: [],
+          }
+        : {
+            key: state,
+            text: `Después de estos cambios ${pieces.length} piezas todavía quedan ${state}.`,
+            items: pieces,
+          },
+    ),
+    ...other.map((text) => ({ key: text, text, items: [] as string[] })),
+  ];
+}
+
 /** Same data in every column shown: two rows that nothing tells apart. */
 const rowData = (row: Row) =>
   JSON.stringify(row.values.map((v) => [v.column, v.value]));
@@ -228,7 +264,9 @@ function choiceEdits(
     if (choice.csvLine !== undefined) {
       const row = rows.find((r) => r.csvLine === choice.csvLine);
       if (!row) return [];
-      const fromAi = suggestion?.csvLine === row.csvLine && suggestion.hasEdits;
+      const proposed =
+        suggestion?.csvLine === row.csvLine && suggestion.hasEdits;
+      const fromAi = proposed && suggestion.source === "ai";
       return [
         {
           csvLine: row.csvLine,
@@ -236,7 +274,7 @@ function choiceEdits(
           from: row.id,
           to: stem(problem.piece),
           piece: problem.piece,
-          reason: fromAi
+          reason: proposed
             ? suggestion.explanation
             : "Fila elegida a mano en el panel.",
           origin: fromAi ? "ai" : "manual",
@@ -409,7 +447,7 @@ export function MappingPanel({
   const [error, setError] = useState("");
   const [fixed, setFixed] = useState<{ name: string; content: string }>();
   const [screen, setScreen] = useState<Screen>("summary");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [picked, setFilter] = useState<Filter>("all");
   // The piece of the table whose decision is open, under its row.
   const [open, setOpen] = useState<{ piece: string; cell: string }>();
   const [query, setQuery] = useState("");
@@ -456,6 +494,12 @@ export function MappingPanel({
     );
     if (popAt?.top !== top || popAt?.left !== left) setPopAt({ top, left });
   });
+  // On a short screen the panel may fall below the visible part of the table: bring it into
+  // view, so its buttons («Aprobar») are not hidden.
+  useEffect(() => {
+    if (popAt)
+      cellPop.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [popAt]);
   // A click outside the panel, or Escape, closes it.
   useEffect(() => {
     if (!open) return;
@@ -556,7 +600,9 @@ export function MappingPanel({
     // proposals: nothing is marked to apply until the team accepts them.
     for (const { model: _, deps, ...answer } of answers ?? []) {
       const problem = problems.get(answer.piece);
-      if (!problem) continue;
+      // An answer about the row of a piece that now has its row (or the reverse) was about a
+      // problem already solved: it is not shown, not even as outdated.
+      if (!problem || !answerFits(deps, problem.status)) continue;
       const state = checkAnswer(
         { deps, csvLine: answer.csvLine, order: answer.order },
         problem,
@@ -611,6 +657,67 @@ export function MappingPanel({
           hasEdits: false,
           failed: true,
         });
+    // Rows the code finds by the name, without the AI: only where the name leaves no doubt,
+    // and only as proposals. A row two pieces would take is left to the team.
+    const repeatedLines = new Set(
+      ready?.problems.flatMap((p) =>
+        p.status === "csv_duplicate" ? (p.csvLines ?? []) : [],
+      ),
+    );
+    const proposed = new Set(
+      [...suggestions.values()].flatMap((s) =>
+        s.hasEdits && s.csvLine !== undefined ? [s.csvLine] : [],
+      ),
+    );
+    const available = freeRows.filter(
+      (r) =>
+        !taken.has(r.csvLine) &&
+        !proposed.has(r.csvLine) &&
+        !repeatedLines.has(r.csvLine),
+    );
+    const byCode = new Map<string, Row>();
+    for (const problem of ready?.problems ?? []) {
+      const current = suggestions.get(problem.piece);
+      const chosen = choices[problem.piece]?.csvLine;
+      if (
+        problem.status !== "csv_missing" ||
+        (choices[problem.piece] && chosen === undefined) ||
+        // A usable answer of the AI comes first; one without a row («no está claro») does not
+        // stop the code when another choice left a single row with the piece's name.
+        (current && !current.outdated && !current.failed && current.hasEdits)
+      )
+        continue;
+      // A piece already marked keeps knowing that its row is the one the code found.
+      // It is judged among all the free rows, as if nothing were chosen yet.
+      const row = codeRowFor(
+        { name: problem.piece, width: problem.width, height: problem.height },
+        chosen !== undefined
+          ? freeRows.filter((r) => !repeatedLines.has(r.csvLine))
+          : available,
+        rowSize,
+        (r) => valueOf(r.values, "SLOT_FECHA"),
+      );
+      if (row && (chosen === undefined || row.csvLine === chosen))
+        byCode.set(problem.piece, row);
+    }
+    const lineCount = new Map<number, number>();
+    for (const row of byCode.values())
+      lineCount.set(row.csvLine, (lineCount.get(row.csvLine) ?? 0) + 1);
+    for (const [piece, row] of byCode) {
+      if (lineCount.get(row.csvLine) !== 1) continue;
+      const day = nameDate(piece);
+      suggestions.set(piece, {
+        piece,
+        source: "code",
+        explanation:
+          `El ID_PIEZA de la línea ${row.csvLine} tiene todas las palabras del nombre de la pieza` +
+          (day && freeRows.some((r) => r !== row && r.id === row.id)
+            ? ` y su SLOT_FECHA es el de la pieza (${day}).`
+            : "."),
+        csvLine: row.csvLine,
+        hasEdits: true,
+      });
+    }
     return { choices, suggestions, staleChoices };
   }, [ready, review, saved, answers]);
   const scheduled = useMemo(() => new Set(reviewing?.scheduled), [reviewing]);
@@ -698,10 +805,10 @@ export function MappingPanel({
   };
   const choose = (piece: string, choice: Choice | undefined) =>
     saveManual([anchored(piece, choice)]);
-  /** The change Gemini proposes for a piece, when it can be marked as it is. */
+  /** The change the AI or the code proposes for a piece, when it can be marked as it is. */
   const proposalOf = (piece: string): Choice | undefined => {
     const s = suggestions.get(piece);
-    if (s?.source !== "ai" || s.outdated || s.rejected || !s.hasEdits) return;
+    if (!s || s.failed || s.outdated || s.rejected || !s.hasEdits) return;
     if (s.csvLine !== undefined) return { csvLine: s.csvLine };
     if (s.order) return { order: s.order, mode: "csv" };
   };
@@ -726,14 +833,18 @@ export function MappingPanel({
   const discardChoices = (pieces: string[]) =>
     saveManual([...new Set(pieces)].map((piece) => ({ piece })));
 
-  // Pieces without a current answer of Gemini (new, changed, outdated or failed).
+  // Pieces without a current answer of the AI (new, changed, outdated or failed) nor a row
+  // the code found by the name.
   const isUnreviewed = (piece: string) => {
+    // A piece whose row or order is already chosen does not need the AI.
+    if (choices[piece]) return false;
     const answer = suggestions.get(piece);
-    return answer?.source !== "ai" || Boolean(answer.outdated);
+    if (!answer || answer.outdated || answer.failed) return true;
+    return answer.source !== "ai" && !answer.hasEdits;
   };
-  const unreviewed = (ready?.problems ?? [])
-    .map((p) => p.piece)
-    .filter(isUnreviewed);
+  /** Who proposes the change of a piece, for its labels. */
+  const proposer = (piece: string) =>
+    suggestions.get(piece)?.source === "code" ? "code" : "ai";
   /** Gemini reviews only these pieces, and only when asked: it is never automatic. */
   const askGemini = (pieces: string[]) =>
     run("start", async () => {
@@ -849,7 +960,11 @@ export function MappingPanel({
     );
 
   const complete = ready.unmapped === 0;
-  const reviewedCount = ready.problems.length - unreviewed.length;
+  // Pieces with a current answer of the AI: not the ones the code or the team resolved.
+  const reviewedCount = ready.problems.filter((p) => {
+    const answer = suggestions.get(p.piece);
+    return answer?.source === "ai" && !answer.outdated;
+  }).length;
   const byPiece = new Map(ready.problems.map((p) => [p.piece, p]));
   // Pieces in the order of the groups: the table and «Siguiente» follow it.
   const ordered = ready.groups.flatMap((g) =>
@@ -894,7 +1009,7 @@ export function MappingPanel({
     const best = free[0];
     // Only rows clearly like the piece: most of the words of the name and the same size.
     const problem = byPiece.get(piece);
-    if (!best || best.score < 0.6 || (problem?.width && !best.sized)) return [];
+    if (!best || best.score < 0.8 || (problem?.width && !best.sized)) return [];
     const ties = free.filter(
       (item) =>
         fold(item.row.id) === fold(best.row.id) && item.score === best.score,
@@ -956,6 +1071,12 @@ export function MappingPanel({
       ? (suggestions.get(piece)?.rejectedLines ?? [])
       : tiedRows(piece);
   };
+  // A filter whose problem is gone (solved, or applied to the CSV) shows every piece again
+  // instead of an empty table.
+  const filter: Filter =
+    picked !== "all" && !ordered.some((p) => kindsOf(p).includes(picked))
+      ? "all"
+      : picked;
   const inFilter = (piece: string) =>
     filter === "all" || kindsOf(piece).includes(filter);
   const visible = ordered.filter((p) => inFilter(p) && matches(p));
@@ -1367,8 +1488,10 @@ export function MappingPanel({
           <p className="qc-cellpanel-text">
             {marked
               ? "Marcada para aplicar: su ID_PIEZA se corrige para que coincida con la pieza."
-              : "La IA propone esta fila. Si la usás, su ID_PIEZA se corrige para que coincida con la pieza."}
-            {!marked && suggestion?.source === "ai" && suggestion.explanation
+              : proposer(piece) === "code"
+                ? "Encontrada por el nombre. Si la usás, su ID_PIEZA se corrige para que coincida con la pieza."
+                : "La IA propone esta fila. Si la usás, su ID_PIEZA se corrige para que coincida con la pieza."}
+            {!marked && !suggestion?.failed && suggestion?.explanation
               ? ` ${suggestion.explanation}`
               : ""}
           </p>
@@ -1661,11 +1784,19 @@ export function MappingPanel({
                   <span>{columnName[edit.column] ?? edit.column}</span>
                   <em
                     className={`qc-tag ${edit.origin === "ai" ? "ai" : ""}`}
-                    title={edit.origin === "ai" ? edit.reason : undefined}
+                    title={
+                      edit.reason !== "Fila elegida a mano en el panel."
+                        ? edit.reason
+                        : undefined
+                    }
                   >
                     {edit.origin === "ai"
                       ? "Propuesta de la IA"
-                      : "Elegido a mano"}
+                      : edit.reason === "Fila elegida a mano en el panel." ||
+                          !edit.piece ||
+                          proposer(edit.piece) !== "code"
+                        ? "Elegido a mano"
+                        : "Encontrada por nombre"}
                   </em>
                   <button
                     type="button"
@@ -1715,10 +1846,24 @@ export function MappingPanel({
                 <p>Revisá antes de autorizar: {w}</p>
               </div>
             ))}
-            {verified.next?.map((n) => (
-              <div key={n} className="qc-callout info">
+            {nextSteps(verified.next ?? []).map(({ key, text, items }) => (
+              <div key={key} className="qc-callout info">
                 <ArrowRight size={16} aria-hidden />
-                <p>{n} Lo vas a poder resolver después de aplicar.</p>
+                <div>
+                  <p>{text} Lo vas a poder resolver después de aplicar.</p>
+                  {items.length > 0 && (
+                    <details className="qc-callout-list">
+                      <summary>Ver las piezas</summary>
+                      <ul>
+                        {items.map((item) => (
+                          <li key={item}>
+                            <code>{item}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </div>
               </div>
             ))}
             {!ready!.csv.canEdit && (
@@ -2389,7 +2534,14 @@ export function MappingPanel({
     const missing = ordered.filter(
       (p) => isUnreviewed(p) && !(scheduled.has(p) && !suggestions.has(p)),
     );
-    const reviewedAll = missing.length === 0;
+    // «La IA revisó…» only when the AI answered for every piece: rows found by the name or
+    // chosen by hand are not the AI's review.
+    const reviewedAll =
+      missing.length === 0 &&
+      ordered.every((p) => {
+        const answer = suggestions.get(p);
+        return answer?.source === "ai" && !answer.outdated;
+      });
     return (
       <div className="qc-findings">
         <header className="qc-findings-head">
@@ -2400,9 +2552,12 @@ export function MappingPanel({
                 : `Encontramos ${plural(kinds.length, "problema", "problemas")} en ${plural(ordered.length, "pieza", "piezas")}`}
             </h3>
             <p>
-              Todavía no se cambió nada. Cada pieza tiene que encontrar su fila
-              del CSV y, después, esa fila tiene que coincidir con un pedido de
-              la matriz. Elegí por dónde empezar.
+              Cada pieza tiene que encontrar su fila del CSV y, después, esa
+              fila tiene que coincidir con un pedido de la matriz.{" "}
+              {edits.length > 0
+                ? `Hay ${plural(edits.length, "cambio marcado", "cambios marcados")} que todavía no se escribieron en el CSV.`
+                : "Nada se escribe en el CSV hasta que lo confirmes."}{" "}
+              Elegí por dónde empezar.
             </p>
           </div>
           {hasCsv && !reviewing && missing.length > 0 && (
@@ -2489,7 +2644,11 @@ export function MappingPanel({
     if (staleChoices.has(piece))
       return <span className="qc-tag warn">Elegir de nuevo</span>;
     if (proposalOf(piece))
-      return (
+      return proposer(piece) === "code" ? (
+        <span className="qc-tag ai">
+          <Search size={11} aria-hidden /> Encontrada por nombre
+        </span>
+      ) : (
         <span className="qc-tag ai">
           <Sparkles size={11} aria-hidden /> Propuesta de la IA
         </span>
@@ -2547,7 +2706,9 @@ export function MappingPanel({
             <span className="qc-cell-why">
               {state === "chosen"
                 ? "Se corrige para que coincida con la pieza."
-                : "La IA propone corregirlo para que coincida con la pieza."}
+                : proposer(piece) === "code"
+                  ? "Encontrada por el nombre: se propone corregirlo para que coincida con la pieza."
+                  : "La IA propone corregirlo para que coincida con la pieza."}
             </span>
           </td>
         );

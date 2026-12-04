@@ -186,16 +186,18 @@ Las verificaciones de las fuentes (§5.1–5.3) no cambian. Cuando están las tr
 - **Qué se muestra**: «X de N piezas vinculadas» y tres pasos:
   1. **Hallazgos**: qué hay que hacer, en palabras simples, con el total de piezas que tienen cada problema. Una pieza cuenta en todos los problemas que tiene, así que los totales no suman la cantidad de piezas:
      - **No coinciden con ningún nombre del CSV**: todas las piezas cuyo nombre no es igual a ningún `ID_PIEZA` (por ejemplo, las 70), y cuántas todavía no se buscaron.
-     - **Nombres escritos distinto en el CSV**: la fila existe (la eligió la persona o la propuso la IA) y hay que corregir su `ID_PIEZA`; se agrupan por el cambio, calculado por código («2 · Hay que agregar «OFFLINE_» y «_HOY»»), con **Aceptar** por grupo y para todas.
+     - **Nombres escritos distinto en el CSV**: la fila existe (la eligió la persona, la encontró el código por el nombre o la propuso la IA) y hay que corregir su `ID_PIEZA`; se agrupan por el cambio, calculado por código («2 · Hay que agregar «OFFLINE_» y «_HOY»»), con **Aceptar** por grupo y para todas.
      - **Filas repetidas en el CSV**: el nombre de la pieza está en varias filas, o las filas más parecidas a la pieza (casi todas las palabras del nombre y la misma medida) tienen el mismo `ID_PIEZA`, o la IA propuso una fila que tiene los mismos datos que otra. Se muestran las líneas y la persona elige.
      - **Fila ya usada**: la IA propuso una fila que ya es de otra pieza.
      - **Sin ninguna fila en el CSV**: la IA no encontró ninguna; hay que agregarla en Drive, elegirla a mano o excluir la pieza.
      - **No coinciden con la matriz**: la fila de la pieza, o la fila que va a tomar, dice algo distinto que el pedido más parecido; se agrupan por la diferencia («Formato: «POST» en el CSV, «Post Estático» en la matriz»). Las que todavía no tienen fila se deciden después de resolver su nombre, porque la equivalencia o el cambio se verifican con la pieza ya vinculada. El código calcula, para cada fila libre, si coincide con la matriz (`FreeRow.matrix`), sin la IA.
      - **Más de un pedido posible** y, como aviso, **filas del CSV que no son de ninguna pieza**.
      
-     Arriba, **Revisar todo con IA** con las piezas sin respuesta vigente. Al pie, corregir el CSV en Drive y tocar «Actualizar».
+     Arriba, **Revisar todo con IA** con las piezas sin respuesta vigente ni fila encontrada o elegida. Al pie, corregir el CSV en Drive y tocar «Actualizar».
+
+     **Encontrada por nombre** (sin IA): el código propone la fila cuando el nombre no deja dudas (`codeRowFor`): una sola `ID_PIEZA` de las filas libres tiene todas las palabras del nombre de la pieza, sin el prefijo de canal (`OFFLINE_`, `ONLINE_`) ni la fecha final (`_HOY`, `_MIERCOLES25`), y la misma medida. Si ese ID se repite, elige la fila cuyo `SLOT_FECHA` tiene la fecha del nombre; si nada distingue las filas, elige la persona. Es una propuesta como la de la IA: se acepta, nunca se marca sola. El parecido que ordena las filas mide sobre todo cuántas palabras de la pieza tiene la fila, así un ID largo del mismo pedido («…_8_PRESAS_1_PAPA_FRITA…») no queda debajo de uno corto de otro pedido («…_10_PRESAS»). Una respuesta de la IA sobre la fila de una pieza que ya la tiene (o al revés) era sobre un problema resuelto: no se muestra ni como desactualizada.
   2. **Revisar en la tabla**: una sola tabla con una fila por pieza para resolver, ordenada como el CSV por número de línea (las piezas sin fila, al final), con (línea, `ID_PIEZA`, las columnas de identidad que difieren de la matriz, medidas, fecha y estado). La celda que cambiaría muestra el valor actual tachado sobre el nuevo; una propuesta sin marcar se distingue de un cambio marcado, y una celda que no coincide con la matriz dice qué dice la matriz. Los filtros son los mismos problemas de Hallazgos. La casilla marca la propuesta para aplicar. Cada celda con un problema se toca y abre un panel chico solo para esa celda, que flota sobre la tabla junto a la celda sin mover las filas (se cierra con la ✕, con Escape o tocando afuera): en `ID_PIEZA`, usar la fila propuesta, elegir entre las filas repetidas (con lo que las distingue) o buscar otra; en una columna distinta de la matriz, **Son lo mismo** (para toda la campaña o solo esta pieza, y **Aprobar**) o **Cambiar el CSV a «…»**, y «No es este pedido» si hay otros. Si la pieza todavía no tiene fila, el panel de la columna dice que primero hay que elegirla y lleva a `ID_PIEZA`. Cada panel tiene también **Revisar con IA**, **Excluir** y cerrar.
-  3. **Aplicar al CSV**: el antes/después de cada celda, la verificación y la autorización.
+  3. **Aplicar al CSV**: el antes/después de cada celda (con quién lo propuso: IA, encontrada por nombre o elegida a mano), la verificación y la autorización. Lo que queda para después de aplicar se agrupa: «66 piezas todavía quedan sin pedido en la matriz», con la lista desplegable.
   
   Las filas del CSV que no corresponden a ninguna pieza se muestran como **aviso** y no bloquean. En la interfaz la revisión se llama **IA**, nunca por el nombre del modelo.
 - **Qué puede hacer el usuario con cada diferencia**:
@@ -260,7 +262,7 @@ Existen otras columnas y datos en la matriz. Se conservan sus celdas cuando tien
 
 Explica el significado y el uso de campos de la plantilla. Puede indicar formatos, dimensiones, comentarios y cómo completar determinadas filas.
 
-La implementación consulta referencias puntuales, entre ellas `LEYENDA!C11` para dimensiones, `LEYENDA!B9` para formato, `LEYENDA!B12` para Stories y `LEYENDA!C15` para CTA. Esta dependencia de posiciones fijas es una limitación de generalización a otras plantillas.
+La implementación consulta referencias puntuales, entre ellas `LEYENDA!C11` para dimensiones (solo de Post Estático y Stories Estática: un banner, un canvas o un logo no se comparan con esa celda), `LEYENDA!B9` para formato, `LEYENDA!B12` para Stories y `LEYENDA!C15` para CTA. Esta dependencia de posiciones fijas es una limitación de generalización a otras plantillas.
 
 ### 6.3 REGLAS
 
@@ -493,8 +495,8 @@ No se debe mezclar una revisión de una campaña con otra que tenga un nombre de
 | Control | De dónde sale el requisito | Cómo se comprueba actualmente |
 | --- | --- | --- |
 | Formato | PRODUCCION, columna G. | Código compara formato real decodificado, admitiendo equivalencia JPG/JPEG y alternativas declaradas. |
-| Dimensiones | PRODUCCION, columnas I y J, con contraste puntual con LEYENDA. | Código compara ancho y alto reales del original. |
-| Producto | Oferta seleccionada dentro de K. | Modelo compara el texto visible con el producto solicitado. |
+| Dimensiones | PRODUCCION, columnas I y J, con contraste puntual con LEYENDA (posts y stories estáticos). | Código compara ancho y alto reales del original. |
+| Producto | Oferta seleccionada dentro de K. Si K y `TXT_PRODUCTO` están vacíos (un logo, una pieza genérica), producto, precio y vigencia no se piden. | Modelo compara el texto visible con el producto solicitado. |
 | Precio | Entrada de L con el mismo numeral que la oferta seleccionada de K. | Validación documental previa y comparación visual mediante modelo. |
 | Vigencia | Fecha o HOY extraídos de la oferta seleccionada. | Modelo contrasta el texto visible con la referencia. |
 | CTA | Líneas pertinentes de P y referencias de leyenda. | Modelo evalúa el texto o criterio confirmado. |

@@ -385,11 +385,16 @@ export function buildRequirements(
     if (Number(get("I")) > 0 && Number(get("J")) > 0) {
       const expected = `${Number(get("I"))} × ${Number(get("J"))}`;
       const legend = cells.get("LEYENDA!C11") ?? "";
+      // LEYENDA only gives the size of static posts and stories: other formats (banners,
+      // canvas, logos) have nothing to compare there.
+      const label = formatLabel(production.format);
       const pattern =
-        formatLabel(production.format) === "STORY"
+        label === "STORY"
           ? /Stories Estática:\s*(\d+)\s*x\s*(\d+)/i
-          : /Post Estático:\s*(\d+)\s*x\s*(\d+)/i;
-      const match = legend.match(pattern);
+          : label === "POST"
+            ? /Post Estático:\s*(\d+)\s*x\s*(\d+)/i
+            : undefined;
+      const match = pattern && legend.match(pattern);
       const conflict =
         match && `${Number(match[1])} × ${Number(match[2])}` !== expected;
       const cause = conflict
@@ -642,6 +647,11 @@ export function buildRequirements(
           [productSource],
         );
       else add("date", "notRequested", undefined, [productSource]);
+    } else if (!get("K").trim() && !production.product.trim()) {
+      // Neither the order nor the CSV asks for an offer (a logo, a generic piece): there is
+      // no product, price or date to check.
+      for (const id of ["product", "price", "date"])
+        add(id, "notRequested", undefined, [ref("K")]);
     } else {
       const cause = addIssue(
         linked.method ? "offer_ambiguous" : "offer_not_found",
