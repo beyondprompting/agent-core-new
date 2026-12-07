@@ -18,7 +18,7 @@ import { notifyTaskComment, commentEmail } from "../convex/lib/commentNotificati
 import { clientConfig } from "../config/tenant.config";
 import { setInternalUserRoles } from "../convex/data/internalUserAdmin";
 import { setExternalUserRoles } from "../convex/data/externalUserAdmin";
-import { listMyClientProjects } from "../convex/data/controlPanel";
+import { getTaskDetail, listClientProjects, listMyClientProjects, listMyClients } from "../convex/data/controlPanel";
 
 // A small transactional Convex context double; tests run real handlers/helpers.
 function fixture() {
@@ -2152,4 +2152,88 @@ test("waiting entries back off exponentially on release and avoid redundant sync
     assert.equal(syncContextCalls, i === 0 ? 2 : 1);
   }
   assert.deepEqual(delays, [60_000, 300_000, 900_000, 3_600_000, 3_600_000]);
+});
+
+test("commentNotifications.unread avoids scanning unrelated client users and caches repeated document reads", async () => {
+  const f = fixture();
+  f.rows.delete("external1");
+  f.put("users", { _id: "user1", name: "Recipient" });
+  f.put("users", { _id: "author1", name: "Author" });
+  for (let i = 1; i <= 5; i += 1) {
+    f.put("users", { _id: `other-user-${i}`, name: `Other ${i}` });
+    f.put("clientUserAssignments", { _id: `other-assign-${i}`, clientId: "client1", userId: `other-user-${i}` });
+  }
+  f.put("taskMessages", { _id: "m1", taskId: "task1", userId: "author1", source: "internal_panel", message: "Hola 1", mentionedUserIds: ["user1"], createdAt: 100 });
+  f.put("taskMessages", { _id: "m2", taskId: "task1", userId: "author1", source: "internal_panel", message: "Hola 2", mentionedUserIds: ["user1"], createdAt: 200 });
+  f.put("commentNotifications", { _id: "n1", userId: "user1", taskId: "task1", messageId: "m1", kind: "mention", read: false, createdAt: 100 });
+  f.put("commentNotifications", { _id: "n2", userId: "user1", taskId: "task1", messageId: "m2", kind: "mention", read: false, createdAt: 200 });
+
+  const gets: string[] = [];
+  const origGet = f.ctx.db.get;
+  f.ctx.db.get = async (id: string) => {
+    gets.push(String(id));
+    return origGet(id);
+  };
+
+  const unread = await f.call(notifications.unread, {});
+  assert.equal(unread.length, 1);
+  assert.equal(unread[0].count, 2);
+  assert.equal(unread[0].author, "Author");
+  // Unrelated client users must never be fetched during mention eligibility check.
+  assert.ok(!gets.some(id => id.startsWith("other-user-")));
+  // Repeated task/user lookups across both notifications are deduplicated by the per-query read cache.
+  assert.equal(gets.filter(id => id === "task1").length, 1);
+  assert.equal(gets.filter(id => id === "user1").length, 1);
+});
+
+test("control panel split queries isolate client scope, trim board payloads, and load single task detail", async () => {
+  const f = fixture();
+  f.rows.delete("external1");
+  f.put("users", { _id: "user1", name: "Internal User", email: "user1@example.com" });
+  f.put("corClients", { _id: "client2", name: "Other Client", corClientId: 999999 });
+  f.put("clientUserAssignments", { _id: "assign-c2", clientId: "client2", userId: "user1" });
+  f.put("clientBrands", { _id: "brand1", clientId: "client1", name: "Cat 1", corBrandId: 101 });
+  f.put("projects", { _id: "proj1", name: "Proyecto 1", status: "active", brief: "X".repeat(2000) });
+  const longDescription = "A".repeat(1200);
+  Object.assign(f.rows.get("task1"), {
+    clientBrandId: "brand1",
+    projectId: "proj1",
+    description: longDescription,
+  });
+  f.put("tasks", {
+    _id: "task-other-client",
+    clientId: "client2",
+    createdBy: "user1",
+    source: "internal",
+    threadId: "t2",
+    title: "Other Client Task",
+    status: "nueva",
+  });
+
+  // listMyClients must not query tasks or projects.
+  const queriedTables: string[] = [];
+  const origQuery = f.ctx.db.query;
+  f.ctx.db.query = (table: string) => {
+    queriedTables.push(table);
+    return origQuery(table);
+  };
+  const clients = await f.call(listMyClients, {});
+  assert.equal(clients.length, 2);
+  assert.ok(!queriedTables.includes("tasks"));
+  assert.ok(!queriedTables.includes("projects"));
+
+  // listClientProjects loads only client1, trims description preview, and omits project.brief.
+  const client1 = await f.call(listClientProjects, { clientId: "client1" });
+  assert.ok(client1);
+  assert.equal(client1.taskCount, 1);
+  assert.equal(client1.projects[0].tasks[0]._id, "task1");
+  assert.ok(client1.projects[0].tasks[0].description.length < longDescription.length);
+  assert.equal("brief" in client1.projects[0].project, false);
+
+  // getTaskDetail returns full untruncated description and rejects unauthorized/deleted tasks.
+  const detail = await f.call(getTaskDetail, { taskId: "task1" });
+  assert.ok(detail);
+  assert.equal(detail.description, longDescription);
+  f.rows.get("task1").convexStatus = "archived";
+  assert.equal(await f.call(getTaskDetail, { taskId: "task1" }), null);
 });

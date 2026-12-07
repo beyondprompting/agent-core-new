@@ -2,7 +2,7 @@ import { canViewExternalRequest } from "./externalRequestsAccess";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { hasTaskAccess } from "../data/tasks";
-import { eligibleMentionUsers, mentionsForSync } from "./taskMentions";
+import { isEligibleMentionUser, mentionsForSync } from "./taskMentions";
 import { formatPanelCommentForCOR } from "./taskPanelComment";
 
 // Escape user content and keep attachments as links, without loading remote images.
@@ -38,7 +38,7 @@ async function isExternallyVisibleComment(ctx: QueryCtx, task: Doc<"tasks">, mes
 export async function canReceiveMention(ctx: QueryCtx, userId: Id<"users">, task: Doc<"tasks">, message: Doc<"taskMessages">) {
   if (task.convexStatus === "deleted" || task.convexStatus === "archived" || message.taskId !== task._id ||
       message.userId === userId || !message.mentionedUserIds?.includes(userId)) return false;
-  if (!(await eligibleMentionUsers(ctx, task)).some(person => person.id === userId)) return false;
+  if (!(await isEligibleMentionUser(ctx, task, userId))) return false;
   const external = await ctx.db.query("approvedExternalUsers").withIndex("by_user", q => q.eq("userId", userId)).unique();
   if (!external) return await hasTaskAccess(ctx, task, userId);
   if (!(await isExternallyVisibleComment(ctx, task, message))) return false;

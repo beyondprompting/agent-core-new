@@ -1,10 +1,11 @@
 import { Building2, Search } from "lucide-react";
-import type { ControlPanelClient } from "./types";
+import type { ControlPanelClientSummary } from "./types";
 
 type ControlPanelSidebarProps = {
-  panelClients: ControlPanelClient[] | undefined;
-  visibleClients: ControlPanelClient[];
-  selectedClient: ControlPanelClient | null;
+  panelClients: ControlPanelClientSummary[] | undefined;
+  visibleClients: ControlPanelClientSummary[];
+  selectedClient: ControlPanelClientSummary | null;
+  selectedClientStats?: { taskCount: number; projectCount: number } | null;
   clientSearch: string;
   onClientSearchChange: (value: string) => void;
   onSelectClient: (clientId: string) => void;
@@ -14,6 +15,7 @@ export function ControlPanelSidebar({
   panelClients,
   visibleClients,
   selectedClient,
+  selectedClientStats,
   clientSearch,
   onClientSearchChange,
   onSelectClient,
@@ -65,13 +67,28 @@ export function ControlPanelSidebar({
                     <span className="text-sm font-medium truncate">
                       {entry.client.name}
                     </span>
-                    <span className="text-xs text-muted-foreground">
-                      {entry.taskCount}
-                    </span>
+                    {isSelected && selectedClientStats && (
+                      <span className="text-xs text-muted-foreground">
+                        {selectedClientStats.taskCount}
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-muted-foreground mt-0.5">
-                    {entry.projectCount} proyecto
-                    {entry.projectCount !== 1 ? "s" : ""}
+                    {isSelected && selectedClientStats ? (
+                      <>
+                        {selectedClientStats.projectCount} proyecto
+                        {selectedClientStats.projectCount !== 1 ? "s" : ""}
+                      </>
+                    ) : entry.brands.length > 0 ? (
+                      <>
+                        {entry.brands.length} categoría
+                        {entry.brands.length !== 1 ? "s" : ""}
+                      </>
+                    ) : entry.client.nomenclature ? (
+                      entry.client.nomenclature
+                    ) : (
+                      "Cliente asignado"
+                    )}
                   </div>
                 </button>
               );

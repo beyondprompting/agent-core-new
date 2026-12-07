@@ -1,16 +1,46 @@
 import { getCommentAuthorName } from "../lib/authorName";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import { query, mutation, internalMutation, internalAction } from "../_generated/server";
+import { query, mutation, internalMutation, internalAction, type QueryCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import { canReceiveComment, commentEmail } from "../lib/commentNotifications";
 
+function withReadCache<T extends QueryCtx>(ctx: T): T {
+  const docCache = new Map<string, Promise<any>>();
+  const db = new Proxy(ctx.db, {
+    get(target, prop, receiver) {
+      if (prop === "get") {
+        return (id: any) => {
+          const key = String(id);
+          let pending = docCache.get(key);
+          if (!pending) {
+            pending = target.get(id);
+            docCache.set(key, pending);
+          }
+          return pending;
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(ctx, {
+    get(target, prop, receiver) {
+      if (prop === "db") return db;
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 export const unread = query({
   args: {},
-  handler: async ctx => {
-    const userId = await getAuthUserId(ctx);
+  handler: async rawCtx => {
+    const userId = await getAuthUserId(rawCtx);
     if (!userId) return [];
+    const ctx = withReadCache(rawCtx);
     const rows = await ctx.db.query("commentNotifications").withIndex("by_user_read", q => q.eq("userId", userId).eq("read", false)).collect();
+    if (rows.length === 0) return [];
     const groups = new Map<string, { taskId: typeof rows[number]["taskId"]; title: string; count: number; createdAt: number; author: string; external: boolean; messageIds: typeof rows[number]["messageId"][] }>();
     const external = Boolean(await ctx.db.query("approvedExternalUsers").withIndex("by_user", q => q.eq("userId", userId)).unique());
     for (const row of rows) {
@@ -18,8 +48,9 @@ export const unread = query({
       const message = await ctx.db.get(row.messageId);
       if (!task || !message || !(await canReceiveComment(ctx, userId, task, message, row.kind))) continue;
       const current = groups.get(String(task._id));
-      const author = await getCommentAuthorName(ctx, message, message.source === "cor" ? "COR" : "Autor sin nombre");
-      groups.set(String(task._id), { taskId: task._id, title: task.title, count: (current?.count ?? 0) + 1, createdAt: Math.max(current?.createdAt ?? 0, row.createdAt), author: current && current.createdAt > row.createdAt ? current.author : author, messageIds: [...(current?.messageIds ?? []), row.messageId], external });
+      const keepAuthor = Boolean(current && current.createdAt > row.createdAt);
+      const author = keepAuthor ? current!.author : await getCommentAuthorName(ctx, message, message.source === "cor" ? "COR" : "Autor sin nombre");
+      groups.set(String(task._id), { taskId: task._id, title: task.title, count: (current?.count ?? 0) + 1, createdAt: Math.max(current?.createdAt ?? 0, row.createdAt), author, messageIds: [...(current?.messageIds ?? []), row.messageId], external });
     }
     return [...groups.values()].sort((a,b) => b.createdAt - a.createdAt);
   },

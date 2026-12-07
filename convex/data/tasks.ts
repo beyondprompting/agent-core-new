@@ -1293,6 +1293,8 @@ export const getTaskCORSyncSnapshotInternal = internalQuery({
       convexStatus: task.convexStatus,
       corTaskId: task.corTaskId,
       corSyncStatus: task.corSyncStatus,
+      corTaskMissingInCOR: task.corTaskMissingInCOR,
+      corSyncError: task.corSyncError,
     };
   },
 });

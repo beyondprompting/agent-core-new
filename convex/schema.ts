@@ -360,6 +360,7 @@ export default defineSchema({
       "deadline",
     ])
     .index("by_convexStatus", ["convexStatus"])
+    .index("by_convexStatus_status", ["convexStatus", "status"])
     .index("by_corSyncStatus", ["corSyncStatus"])
     .index("by_trelloCardId", ["trelloCardId"])
     .index("by_trelloSyncStatus", ["trelloSyncStatus"])
@@ -841,6 +842,7 @@ export default defineSchema({
     .index("by_corProjectId", ["corProjectId"])
     .index("by_convexStatus_endDate", ["convexStatus", "endDate"])
     .index("by_convexStatus", ["convexStatus"])
+    .index("by_convexStatus_status", ["convexStatus", "status"])
     .index("by_createdBy", ["createdBy"])
     .index("by_threadId", ["threadId"])
     .index("by_corSyncStatus", ["corSyncStatus"])

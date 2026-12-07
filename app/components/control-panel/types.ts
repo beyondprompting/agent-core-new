@@ -41,7 +41,7 @@ export interface FullTask {
   trelloSyncedAt?: number;
 }
 
-export interface ControlPanelClient {
+export interface ControlPanelClientSummary {
   client: {
     _id: Id<"corClients">;
     name: string;
@@ -54,6 +54,9 @@ export interface ControlPanelClient {
     corBrandId: number;
     taskCount?: number;
   }>;
+}
+
+export interface ControlPanelClient extends ControlPanelClientSummary {
   taskCount: number;
   projectCount: number;
   projects: ControlPanelProjectGroup[];

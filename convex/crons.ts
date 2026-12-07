@@ -3,18 +3,11 @@ import { internal } from "./_generated/api";
 
 const crons = cronJobs();
 
-// Respaldo diario de los webhooks de COR, a las 23:40 y 23:50 de Ecuador continental (UTC-5).
+// Respaldo diario único de los webhooks de COR (todas las tareas/proyectos no finalizados en una sola pasada), a las 23:40 de Ecuador continental (UTC-5).
 crons.daily(
   "scheduled cor inbound sync",
   { hourUTC: 4, minuteUTC: 40 },
-  internal.data.corInboundSync.runScheduledInboundSyncAction,
-  {}
-);
-
-crons.daily(
-  "scheduled expired cor inbound sync",
-  { hourUTC: 4, minuteUTC: 50 },
-  internal.data.corInboundSync.runScheduledExpiredInboundSyncAction,
+  internal.data.corInboundSync.runScheduledFullInboundSyncAction,
   {}
 );
 

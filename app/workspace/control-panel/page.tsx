@@ -12,8 +12,10 @@ import { ControlPanelSidebar } from "../../components/control-panel/ControlPanel
 import { ControlPanelTaskSections } from "../../components/control-panel/ControlPanelTaskSections";
 import { ControlPanelToast } from "../../components/control-panel/ControlPanelToast";
 import { TaskDetailDialog } from "../../components/control-panel/TaskDetailDialog";
+import type { Id } from "@/convex/_generated/dataModel";
 import type {
   ControlPanelClient,
+  ControlPanelClientSummary,
   ControlPanelPublicationTab,
   ControlPanelToastState,
   ControlPanelView,
@@ -44,13 +46,10 @@ function ControlPanelContent() {
   const [viewMode, setViewMode] = useState<ControlPanelView>("board");
   const [publicationTab, setPublicationTab] =
     useState<ControlPanelPublicationTab>("all");
-  const linkedTaskClients = useQuery(
-    api.data.controlPanel.listMyClientProjects,
-    taskId ? {} : "skip",
-  ) as ControlPanelClient[] | undefined;
-  // Resolve the URL against all authorized tasks, independently of board filters.
-  const selectedTask = linkedTaskClients?.flatMap(entry => entry.projects)
-    .flatMap(group => group.tasks).find(task => String(task._id) === taskId);
+  const selectedTask = useQuery(
+    api.data.controlPanel.getTaskDetail,
+    taskId ? { taskId } : "skip",
+  ) as FullTask | null | undefined;
   const openTask = (task: FullTask) => {
     const next = new URLSearchParams(params.toString());
     next.set("taskId", String(task._id));
@@ -121,9 +120,10 @@ function ControlPanelContent() {
   );
   const createThread = useMutation(api.messaging.threads.createThread);
 
-  const panelClients = useQuery(api.data.controlPanel.listMyClientProjects, {
-    status: statusFilter,
-  }) as ControlPanelClient[] | undefined;
+  const panelClients = useQuery(
+    api.data.controlPanel.listMyClients,
+    {},
+  ) as ControlPanelClientSummary[] | undefined;
 
   const visibleClients = useMemo(() => {
     if (!panelClients) return [];
@@ -136,7 +136,7 @@ function ControlPanelContent() {
     );
   }, [panelClients, clientSearch]);
 
-  const selectedClient = useMemo(() => {
+  const selectedClientSummary = useMemo(() => {
     if (visibleClients.length === 0) return null;
     return (
       visibleClients.find(
@@ -145,24 +145,32 @@ function ControlPanelContent() {
     );
   }, [visibleClients, selectedClientId]);
 
+  const validBrandId =
+    selectedBrandId &&
+    selectedClientSummary?.brands.some(
+      (brand) => String(brand._id) === selectedBrandId,
+    )
+      ? (selectedBrandId as Id<"clientBrands">)
+      : undefined;
+
+  const selectedClient = useQuery(
+    api.data.controlPanel.listClientProjects,
+    selectedClientSummary
+      ? {
+          clientId: selectedClientSummary.client._id,
+          brandId: validBrandId,
+          status: statusFilter,
+        }
+      : "skip",
+  ) as ControlPanelClient | null | undefined;
+
   const filteredProjects = useMemo(() => {
     if (!selectedClient) return [];
-    const projects = selectedBrandId
-      ? selectedClient.projects
-          .map(({ project, tasks }) => ({
-            project,
-            tasks: tasks.filter(
-              (task) => String(task.clientBrandId) === selectedBrandId,
-            ),
-          }))
-          .filter(({ tasks }) => tasks.length > 0)
-      : selectedClient.projects;
-
-    return projects.map(({ project, tasks }) => ({
+    return selectedClient.projects.map(({ project, tasks }) => ({
       project,
       tasks: [...tasks].sort((a, b) => b._creationTime - a._creationTime),
     }));
-  }, [selectedClient, selectedBrandId]);
+  }, [selectedClient]);
 
   const unpublishedTasks = useMemo(
     () =>
@@ -253,12 +261,12 @@ function ControlPanelContent() {
   }, [selectedClientId]);
 
   useEffect(() => {
-    if (!selectedClient || !selectedBrandId) return;
-    const brandStillVisible = selectedClient.brands.some(
+    if (!selectedClientSummary || !selectedBrandId) return;
+    const brandStillVisible = selectedClientSummary.brands.some(
       (brand) => String(brand._id) === selectedBrandId,
     );
     if (!brandStillVisible) setSelectedBrandId(null);
-  }, [selectedClient, selectedBrandId]);
+  }, [selectedClientSummary, selectedBrandId]);
 
   const handleNewThread = async () => {
     await createThread({
@@ -314,14 +322,22 @@ function ControlPanelContent() {
           <ControlPanelSidebar
             panelClients={panelClients}
             visibleClients={visibleClients}
-            selectedClient={selectedClient}
+            selectedClient={selectedClientSummary}
+            selectedClientStats={
+              selectedClient
+                ? {
+                    taskCount: selectedClient.taskCount,
+                    projectCount: selectedClient.projectCount,
+                  }
+                : null
+            }
             clientSearch={clientSearch}
             onClientSearchChange={setClientSearch}
             onSelectClient={setSelectedClientId}
           />
 
           <section data-board-theme={viewMode === "board" ? "" : undefined} className={`${viewMode === "board" ? boardStyles.page : ""} min-h-0 min-w-0 overflow-hidden`}>
-            {!panelClients ? (
+            {!panelClients || (selectedClientSummary && selectedClient === undefined) ? (
               <div className="flex items-center justify-center h-full">
                 <div className="animate-pulse text-muted-foreground">
                   Cargando panel...
@@ -398,7 +414,7 @@ function ControlPanelContent() {
 
       {taskId && !selectedTask && (
         <div role="status" className="absolute bottom-6 right-6 z-50 max-w-sm rounded-xl border border-border bg-card p-4 text-sm shadow-lg">
-          <p>{linkedTaskClients === undefined ? "Cargando tarea…" : "Esta tarea no está disponible o no tenés permiso para verla."}</p>
+          <p>{selectedTask === undefined ? "Cargando tarea…" : "Esta tarea no está disponible o no tenés permiso para verla."}</p>
           <button type="button" onClick={closeTask} className="mt-2 text-primary hover:underline">Volver al panel</button>
         </div>
       )}

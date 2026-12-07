@@ -35,6 +35,7 @@ import { patchTaskWithStatusNotification } from "../lib/taskStatusNotifications"
 
 const SCHEDULED_SYNC_STATE_KEY = "scheduled-cor-inbound-sync";
 const SCHEDULED_EXPIRED_SYNC_STATE_KEY = "scheduled-expired-cor-inbound-sync";
+const SCHEDULED_FULL_SYNC_STATE_KEY = "scheduled-full-cor-inbound-sync";
 const SCHEDULED_SYNC_LEASE_MS = 8 * 60 * 1000;
 const SCHEDULED_TASKS_PER_PAGE = 100;
 const SCHEDULED_PROJECTS_PER_PAGE = 100;
@@ -45,21 +46,27 @@ const SCHEDULED_WORKER_BATCH_STAGGER_MS = 250;
 const SCHEDULED_DISPATCHER_CONTINUE_DELAY_MS = 1_000;
 const SCHEDULED_ATTACHMENT_DELAY_MS = 30_000;
 
+type ScheduledStatusBound = "lt_finished" | "gt_finished";
+
 const SCHEDULED_TASK_BUCKETS = [
-  { key: "active-dated", convexStatus: "active", includeUndated: false },
-  { key: "legacy-dated", convexStatus: undefined, includeUndated: false },
-  { key: "active-undated", convexStatus: "active", includeUndated: true },
-  { key: "legacy-undated", convexStatus: undefined, includeUndated: true },
+  { key: "active-lt-finished", convexStatus: "active", includeUndated: false, statusBound: "lt_finished" as const },
+  { key: "active-gt-finished", convexStatus: "active", includeUndated: false, statusBound: "gt_finished" as const },
+  { key: "legacy-lt-finished", convexStatus: undefined, includeUndated: false, statusBound: "lt_finished" as const },
+  { key: "legacy-gt-finished", convexStatus: undefined, includeUndated: false, statusBound: "gt_finished" as const },
+  { key: "active-undated", convexStatus: "active", includeUndated: true, statusBound: undefined },
+  { key: "legacy-undated", convexStatus: undefined, includeUndated: true, statusBound: undefined },
 ] as const;
 
 const SCHEDULED_PROJECT_BUCKETS = [
-  { key: "active-dated", convexStatus: "active", includeUndated: false },
-  { key: "legacy-dated", convexStatus: undefined, includeUndated: false },
-  { key: "active-undated", convexStatus: "active", includeUndated: true },
-  { key: "legacy-undated", convexStatus: undefined, includeUndated: true },
+  { key: "active-lt-finished", convexStatus: "active", includeUndated: false, statusBound: "lt_finished" as const },
+  { key: "active-gt-finished", convexStatus: "active", includeUndated: false, statusBound: "gt_finished" as const },
+  { key: "legacy-lt-finished", convexStatus: undefined, includeUndated: false, statusBound: "lt_finished" as const },
+  { key: "legacy-gt-finished", convexStatus: undefined, includeUndated: false, statusBound: "gt_finished" as const },
+  { key: "active-undated", convexStatus: "active", includeUndated: true, statusBound: undefined },
+  { key: "legacy-undated", convexStatus: undefined, includeUndated: true, statusBound: undefined },
 ] as const;
 
-type ScheduledDateMode = "current" | "expired";
+type ScheduledDateMode = "all" | "current" | "expired";
 
 function parseCORTaskId(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null;
@@ -318,13 +325,15 @@ export const pullFromCORAction = internalAction({
           `[InboundSync] ⚠️ Task COR ${task.corTaskId} no encontrada (¿eliminada?)`,
         );
       } else {
-        await ctx.runMutation(
-          internal.data.corInboundSync.setTaskNotFoundInCOR,
-          {
-            taskId: args.taskId,
-            missing: false,
-          },
-        );
+        if (task.corTaskMissingInCOR === true || hasTaskMissingInCORError(task.corSyncError)) {
+          await ctx.runMutation(
+            internal.data.corInboundSync.setTaskNotFoundInCOR,
+            {
+              taskId: args.taskId,
+              missing: false,
+            },
+          );
+        }
 
         // Aplicar cambios de la task
         const taskUpdateResult = await ctx.runMutation(
@@ -389,13 +398,15 @@ export const pullFromCORAction = internalAction({
             `[InboundSync] ⚠️ Proyecto COR ${task.corProjectId} no encontrado (¿eliminado?)`,
           );
         } else {
-          await ctx.runMutation(
-            internal.data.corInboundSync.setProjectNotFoundInCOR,
-            {
-              projectId: task.projectId,
-              missing: false,
-            },
-          );
+          if (task.corProjectMissingInCOR === true) {
+            await ctx.runMutation(
+              internal.data.corInboundSync.setProjectNotFoundInCOR,
+              {
+                projectId: task.projectId,
+                missing: false,
+              },
+            );
+          }
           await ensureInboundProjectProduct(ctx, provider, corProject, task.corClientId);
           const analyticsChanged = await ctx.runMutation(
             internal.data.corInboundSync.applyInboundProjectUpdate,
@@ -486,7 +497,7 @@ function getScheduledCursorKey(
   dateMode: ScheduledDateMode,
   bucketKey: string,
 ) {
-  return `v2|${entity}|${dateMode}|${bucketKey}`;
+  return `v3|${entity}|${dateMode}|${bucketKey}`;
 }
 
 function isInvalidCursorError(error: unknown) {
@@ -512,7 +523,10 @@ async function getNextScheduledTaskPage(
 
   while (bucketIndex < SCHEDULED_TASK_BUCKETS.length) {
     const bucket = SCHEDULED_TASK_BUCKETS[bucketIndex];
-    if (args.dateMode === "expired" && bucket.includeUndated) {
+    if (
+      (args.dateMode === "expired" || args.dateMode === "all") &&
+      bucket.includeUndated
+    ) {
       bucketIndex += 1;
       continue;
     }
@@ -527,6 +541,7 @@ async function getNextScheduledTaskPage(
       dateMode: args.dateMode,
       dateKey: args.dateKey,
       includeUndated: bucket.includeUndated,
+      statusBound: bucket.statusBound,
     };
     let page;
     try {
@@ -602,7 +617,10 @@ async function getNextScheduledProjectPage(
 
   while (bucketIndex < SCHEDULED_PROJECT_BUCKETS.length) {
     const bucket = SCHEDULED_PROJECT_BUCKETS[bucketIndex];
-    if (args.dateMode === "expired" && bucket.includeUndated) {
+    if (
+      (args.dateMode === "expired" || args.dateMode === "all") &&
+      bucket.includeUndated
+    ) {
       bucketIndex += 1;
       continue;
     }
@@ -617,6 +635,7 @@ async function getNextScheduledProjectPage(
       dateMode: args.dateMode,
       dateKey: args.dateKey,
       includeUndated: bucket.includeUndated,
+      statusBound: bucket.statusBound,
     };
     let page;
     try {
@@ -684,13 +703,17 @@ async function getNextScheduledProjectPage(
 export const listTasksForScheduledPull = internalQuery({
   args: {
     convexStatus: v.optional(v.union(v.literal("active"), v.literal("deleted"))),
-    dateMode: v.union(v.literal("current"), v.literal("expired")),
+    dateMode: v.union(v.literal("all"), v.literal("current"), v.literal("expired")),
     dateKey: v.string(),
     includeUndated: v.boolean(),
+    statusBound: v.optional(
+      v.union(v.literal("lt_finished"), v.literal("gt_finished")),
+    ),
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
     const matchesDateMode = (deadline: unknown) => {
+      if (args.dateMode === "all") return true;
       if (args.includeUndated) return deadline === undefined;
       if (typeof deadline !== "string" || deadline.trim() === "") return false;
       if (args.dateMode === "expired") {
@@ -699,30 +722,37 @@ export const listTasksForScheduledPull = internalQuery({
       return deadline >= args.dateKey;
     };
 
-    // Both ranges page by creation time. A date update cannot reorder a dated task mid-scan.
     const tasks = ctx.db.query("tasks");
     const range = args.includeUndated
       ? tasks.withIndex("by_convexStatus_deadline", (q) =>
           q.eq("convexStatus", args.convexStatus).eq("deadline", undefined),
         )
-      : tasks.withIndex("by_convexStatus", (q) =>
-          q.eq("convexStatus", args.convexStatus),
-        );
+      : args.statusBound
+        ? tasks.withIndex("by_convexStatus_status", (q) =>
+            args.statusBound === "lt_finished"
+              ? q.eq("convexStatus", args.convexStatus).lt("status", "finalizada")
+              : q.eq("convexStatus", args.convexStatus).gt("status", "finalizada"),
+          )
+        : tasks.withIndex("by_convexStatus", (q) =>
+            q.eq("convexStatus", args.convexStatus),
+          );
     const page = await range.order("desc").paginate(args.paginationOpts);
 
     return {
       ...page,
-      page: page.page.filter((task) => {
-        if (task.status === "finalizada") return false;
-        if (!task.corTaskId) return false;
-        if (
-          task.corSyncStatus === "syncing" ||
-          task.corSyncStatus === "retrying"
-        ) {
-          return false;
-        }
-        return matchesDateMode(task.deadline);
-      }),
+      page: page.page
+        .filter((task) => {
+          if (task.status === "finalizada") return false;
+          if (!task.corTaskId) return false;
+          if (
+            task.corSyncStatus === "syncing" ||
+            task.corSyncStatus === "retrying"
+          ) {
+            return false;
+          }
+          return matchesDateMode(task.deadline);
+        })
+        .map((task) => ({ _id: task._id })),
     };
   },
 });
@@ -734,13 +764,17 @@ export const listTasksForScheduledPull = internalQuery({
 export const listProjectsForScheduledPull = internalQuery({
   args: {
     convexStatus: v.optional(v.union(v.literal("active"), v.literal("deleted"))),
-    dateMode: v.union(v.literal("current"), v.literal("expired")),
+    dateMode: v.union(v.literal("all"), v.literal("current"), v.literal("expired")),
     dateKey: v.string(),
     includeUndated: v.boolean(),
+    statusBound: v.optional(
+      v.union(v.literal("lt_finished"), v.literal("gt_finished")),
+    ),
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
     const matchesDateMode = (endDate: unknown) => {
+      if (args.dateMode === "all") return true;
       if (args.includeUndated) return endDate === undefined;
       if (typeof endDate !== "string" || endDate.trim() === "") return false;
       if (args.dateMode === "expired") {
@@ -754,24 +788,32 @@ export const listProjectsForScheduledPull = internalQuery({
       ? projects.withIndex("by_convexStatus_endDate", (q) =>
           q.eq("convexStatus", args.convexStatus).eq("endDate", undefined),
         )
-      : projects.withIndex("by_convexStatus", (q) =>
-          q.eq("convexStatus", args.convexStatus),
-        );
+      : args.statusBound
+        ? projects.withIndex("by_convexStatus_status", (q) =>
+            args.statusBound === "lt_finished"
+              ? q.eq("convexStatus", args.convexStatus).lt("status", "finished")
+              : q.eq("convexStatus", args.convexStatus).gt("status", "finished"),
+          )
+        : projects.withIndex("by_convexStatus", (q) =>
+            q.eq("convexStatus", args.convexStatus),
+          );
     const page = await range.order("desc").paginate(args.paginationOpts);
 
     return {
       ...page,
-      page: page.page.filter((project) => {
-        if (project.status === "finished") return false;
-        if (!project.corProjectId) return false;
-        if (
-          project.corSyncStatus === "syncing" ||
-          project.corSyncStatus === "retrying"
-        ) {
-          return false;
-        }
-        return matchesDateMode(project.endDate);
-      }),
+      page: page.page
+        .filter((project) => {
+          if (project.status === "finished") return false;
+          if (!project.corProjectId) return false;
+          if (
+            project.corSyncStatus === "syncing" ||
+            project.corSyncStatus === "retrying"
+          ) {
+            return false;
+          }
+          return matchesDateMode(project.endDate);
+        })
+        .map((project) => ({ _id: project._id })),
     };
   },
 });
@@ -923,7 +965,7 @@ function getScheduledWorkerDelay(workerIndex: number) {
 export const dispatchScheduledInboundSyncPage = internalAction({
   args: {
     stateKey: v.string(),
-    dateMode: v.union(v.literal("current"), v.literal("expired")),
+    dateMode: v.union(v.literal("all"), v.literal("current"), v.literal("expired")),
     dateKey: v.string(),
     label: v.string(),
     taskStatusIndex: v.number(),
@@ -1140,6 +1182,17 @@ async function runScheduledInboundSync(
  * Orquestador programado por cron frecuente.
  * Dispara un dispatcher que recorre todos los registros vigentes elegibles.
  */
+export const runScheduledFullInboundSyncAction = internalAction({
+  args: {},
+  handler: async (ctx) => {
+    await runScheduledInboundSync(ctx, {
+      stateKey: SCHEDULED_FULL_SYNC_STATE_KEY,
+      dateMode: "all",
+      label: "completa",
+    });
+  },
+});
+
 export const runScheduledInboundSyncAction = internalAction({
   args: {},
   handler: async (ctx) => {
@@ -1252,11 +1305,13 @@ export const pullTaskFromCORWorker = internalAction({
       return;
     }
 
-    await ctx.runMutation(internal.data.corInboundSync.setTaskNotFoundInCOR, {
-      taskId: args.taskId,
-      webhookCorId: args.webhookCorId,
-      missing: false,
-    });
+    if (task.corTaskMissingInCOR === true || hasTaskMissingInCORError(task.corSyncError)) {
+      await ctx.runMutation(internal.data.corInboundSync.setTaskNotFoundInCOR, {
+        taskId: args.taskId,
+        webhookCorId: args.webhookCorId,
+        missing: false,
+      });
+    }
 
     const taskUpdateResult = await ctx.runMutation(
       internal.data.corInboundSync.applyInboundTaskUpdate,
@@ -1436,14 +1491,16 @@ export const pullProjectFromCORWorker = internalAction({
       return;
     }
 
-    await ctx.runMutation(
-      internal.data.corInboundSync.setProjectNotFoundInCOR,
-      {
-        projectId: args.projectId,
-        webhookCorId: args.webhookCorId,
-        missing: false,
-      },
-    );
+    if (project.corMissingInCOR === true || hasProjectMissingInCORError(project.corSyncError)) {
+      await ctx.runMutation(
+        internal.data.corInboundSync.setProjectNotFoundInCOR,
+        {
+          projectId: args.projectId,
+          webhookCorId: args.webhookCorId,
+          missing: false,
+        },
+      );
+    }
 
     await ensureInboundProjectProduct(ctx, provider, corProject, project.corClientId);
     const analyticsChanged = await ctx.runMutation(
@@ -1466,6 +1523,27 @@ export const pullProjectFromCORWorker = internalAction({
   },
 });
 
+const TASK_MISSING_IN_COR_ERROR =
+  "No encontrada en COR: la tarea no fue encontrada en COR y posiblemente fue eliminada.";
+const PROJECT_MISSING_IN_COR_ERROR =
+  "No encontrado en COR: el proyecto no fue encontrado en COR y posiblemente fue eliminado.";
+
+function hasTaskMissingInCORError(error: unknown) {
+  return (
+    typeof error === "string" &&
+    (error.startsWith("Eliminado en COR:") ||
+      error.startsWith("No encontrada en COR:"))
+  );
+}
+
+function hasProjectMissingInCORError(error: unknown) {
+  return (
+    typeof error === "string" &&
+    (error.startsWith("Eliminado en COR:") ||
+      error.startsWith("No encontrado en COR:"))
+  );
+}
+
 /**
  * Marca si la task local ya no existe en COR.
  */
@@ -1480,11 +1558,21 @@ export const setTaskNotFoundInCOR = internalMutation({
     if (!task || !matchesWebhookTarget(args.webhookCorId, task.corTaskId, task)) return;
 
     if (args.missing) {
+      if (
+        task.corTaskMissingInCOR === true &&
+        task.corSyncError === TASK_MISSING_IN_COR_ERROR
+      ) {
+        return;
+      }
       await ctx.db.patch(args.taskId, {
         corTaskMissingInCOR: true,
-        corSyncError:
-          "No encontrada en COR: la tarea no fue encontrada en COR y posiblemente fue eliminada.",
+        corSyncError: TASK_MISSING_IN_COR_ERROR,
       });
+      return;
+    }
+
+    const clearError = hasTaskMissingInCORError(task.corSyncError);
+    if (task.corTaskMissingInCOR !== true && !clearError) {
       return;
     }
 
@@ -1492,10 +1580,7 @@ export const setTaskNotFoundInCOR = internalMutation({
       corTaskMissingInCOR: false,
     };
 
-    if (
-      task.corSyncError?.startsWith("Eliminado en COR:") ||
-      task.corSyncError?.startsWith("No encontrada en COR:")
-    ) {
+    if (clearError) {
       patch.corSyncError = "";
     }
 
@@ -1516,26 +1601,35 @@ export const setProjectNotFoundInCOR = internalMutation({
     const project = await ctx.db.get(args.projectId);
     if (!project || !matchesWebhookTarget(args.webhookCorId, project.corProjectId, project)) return;
 
+    const wasMissing = project.corMissingInCOR === true;
     if (args.missing) {
-      await ctx.db.patch(args.projectId, {
-        corMissingInCOR: true,
-        corSyncError:
-          "No encontrado en COR: el proyecto no fue encontrado en COR y posiblemente fue eliminado.",
-      });
+      if (
+        !wasMissing ||
+        project.corSyncError !== PROJECT_MISSING_IN_COR_ERROR
+      ) {
+        await ctx.db.patch(args.projectId, {
+          corMissingInCOR: true,
+          corSyncError: PROJECT_MISSING_IN_COR_ERROR,
+        });
+      }
     } else {
+      const clearError = hasProjectMissingInCORError(project.corSyncError);
+      if (!wasMissing && !clearError) {
+        return;
+      }
+
       const patch: Record<string, string | boolean> = {
         corMissingInCOR: false,
       };
 
-      if (
-        project.corSyncError?.startsWith("Eliminado en COR:") ||
-        project.corSyncError?.startsWith("No encontrado en COR:")
-      ) {
+      if (clearError) {
         patch.corSyncError = "";
       }
 
       await ctx.db.patch(args.projectId, patch as any);
     }
+
+    if (!args.missing && !wasMissing) return;
 
     const tasks = await ctx.db
       .query("tasks")
@@ -1543,6 +1637,7 @@ export const setProjectNotFoundInCOR = internalMutation({
       .collect();
 
     for (const task of tasks) {
+      if (Boolean(task.corProjectMissingInCOR) === args.missing) continue;
       await ctx.db.patch(task._id, {
         corProjectMissingInCOR: args.missing,
       });
