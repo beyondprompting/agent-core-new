@@ -1431,3 +1431,58 @@ test("an answer about orders depends on the piece's CSV row and on its candidate
   };
   assert.equal(placeChoice(chosen, differs, report.freeRows).status, "stale");
 });
+
+test("csvTable parses unquoted fields with embedded quotes like inch symbols", () => {
+  const table = csvTable(
+    'ID_PIEZA,TXT_PRODUCTO,TXT_PRECIO\nP1,Combo TV 55" UHD,$599\nP2,"Texto ""entre"" comillas",$10\n',
+  );
+  assert.equal(table.records.length, 3);
+  assert.equal(table.records[1].fields[1].value, 'Combo TV 55" UHD');
+  assert.equal(table.records[1].fields[2].value, "$599");
+  assert.equal(table.records[2].fields[1].value, 'Texto "entre" comillas');
+});
+
+test("mappingReport keeps TXT_PRECIO and SLOT_CTA in CSV row snapshots", () => {
+  const pricedCsv = [
+    "ID_PIEZA,FORMATO_TIPO,ANCHO_PX,ALTO_PX,SLOT_FECHA,TXT_PRODUCTO,TXT_PRECIO,SLOT_CTA",
+    "P1,Post Estático,1080,1080,HOY,COMBO,$5.99,PEDI YA",
+    "P1,Post Estático,1080,1080,HOY,COMBO,$9.99,DESCARGA LA APP",
+  ].join("\n");
+  const report = mappingReport({
+    images: [{ name: "P1.png", width: 1080, height: 1080 }],
+    csvText: pricedCsv,
+    matrix,
+  });
+  const dup = report.problems.find((p) => p.status === "csv_duplicate");
+  assert.ok(dup);
+  const rowsForDup = report.freeRows.filter((r) =>
+    dup.csvLines?.includes(r.csvLine),
+  );
+  assert.equal(rowsForDup.length, 2);
+  assert.equal(valueOf(rowsForDup[0].values, "TXT_PRECIO"), "$5.99");
+  assert.equal(valueOf(rowsForDup[1].values, "TXT_PRECIO"), "$9.99");
+  assert.equal(valueOf(rowsForDup[0].values, "SLOT_CTA"), "PEDI YA");
+  assert.equal(valueOf(rowsForDup[1].values, "SLOT_CTA"), "DESCARGA LA APP");
+});
+
+test("csv_missing answer deps stay valid even when there are zero freeRows", () => {
+  const emptyCsv = `${header}\n`;
+  const report = mappingReport({
+    images: [{ name: "SIN_FILA.png", width: 1080, height: 1080 }],
+    csvText: emptyCsv,
+    matrix,
+  });
+  const missing = report.problems.find((p) => p.status === "csv_missing")!;
+  assert.equal(report.freeRows.length, 0);
+  const deps = reviewDepsOf(missing, report.freeRows);
+  assert.equal(deps.kind, "row");
+  assert.equal(checkAnswer({ deps }, missing, report.freeRows).current, true);
+  assert.equal(
+    checkAnswer(
+      { deps },
+      { ...missing, status: "matrix_missing" },
+      report.freeRows,
+    ).current,
+    false,
+  );
+});

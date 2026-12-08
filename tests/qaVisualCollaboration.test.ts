@@ -1054,3 +1054,166 @@ test("several pieces can be approved at once without overwriting decisions", asy
   assert.equal(data.humanStatus, "Aprobada");
   assert.equal(data.decision?.exception?.note, "Revisadas en conjunto");
 });
+
+test("clientPortal syncs version thread counters and hides empty threads when the sole comment is removed", async () => {
+  const s = await setup();
+  const { externalId, itemId } = await s.t.run(async (ctx) => {
+    const externalId = await ctx.db.insert("users", {
+      name: "Cliente",
+      email: "client2@example.test",
+    });
+    const clientId = await ctx.db.insert("corClients", {
+      corClientId: 2,
+      name: "Cliente",
+      syncedAt: 1,
+    });
+    await ctx.db.insert("approvedExternalUsers", {
+      email: "client2@example.test",
+      userId: externalId,
+      workRole: "pieceApproval",
+      createdAt: 1,
+    });
+    await ctx.db.insert("clientUserAssignments", {
+      clientId,
+      userId: externalId,
+      assignedAt: 1,
+    });
+    await ctx.db.patch(s.campaignId, {
+      client: { clientId },
+      clientReview: { enabled: true, agencyLabel: "PTO99", briefFields: [] },
+    });
+    const deliveryId = await ctx.db.insert("qaVisualDeliveries", {
+      campaignId: s.campaignId,
+      number: 1,
+      status: "published",
+      createdBy: s.userId,
+      publishedAt: 1,
+      itemCount: 1,
+      requestId: "round-sync-1",
+    });
+    const itemId = await ctx.db.insert("qaVisualDeliveryItems", {
+      deliveryId,
+      campaignId: s.campaignId,
+      pieceId: s.pieceId,
+      pieceVersionId: s.pieceVersionId,
+      order: 0,
+      clientVersion: 1,
+      status: "active",
+      brief: { title: "Pieza", format: "Post", fields: [] },
+      clientState: "sent",
+      publishedAt: 1,
+    });
+    return { externalId, itemId };
+  });
+  const client = s.t.withIdentity({ subject: externalId });
+  await client.mutation(api.qaVisual.clientPortal.createComment, {
+    itemId,
+    anchor: { kind: "point", x: 0.5, y: 0.5 },
+    body: "Ajustar margen",
+    requestId: "portal-c1",
+  });
+  const afterCreate = await s.t.run((ctx) => ctx.db.get(s.pieceVersionId));
+  assert.equal(afterCreate?.openThreads, 1);
+  assert.equal(afterCreate?.threadCount, 1);
+  const portalPiece = await client.query(api.qaVisual.clientPortal.piece, {
+    itemId,
+  });
+  assert.equal(portalPiece.threads.length, 1);
+  const commentId = portalPiece.threads[0].comments[0].id;
+  await client.mutation(api.qaVisual.clientPortal.removeComment, { commentId });
+
+  const afterRemove = await s.t.run((ctx) => ctx.db.get(s.pieceVersionId));
+  assert.equal(afterRemove?.openThreads, 0);
+  const afterPiece = await client.query(api.qaVisual.clientPortal.piece, {
+    itemId,
+  });
+  assert.equal(afterPiece.threads.length, 0);
+  const afterCampaign = await client.query(api.qaVisual.clientPortal.gallery, {
+    campaignId: s.campaignId,
+  });
+  assert.equal(afterCampaign.items[0].comments, 0);
+});
+
+test("runs.dashboard preserves campaign-wide AI counts and failedPieceIds after single-piece reanalysis", async () => {
+  const s = await setup();
+  // Add a second piece to the snapshot and publish it.
+  const second = await s.t.run(async (ctx) => {
+    const itemId = await ctx.db.insert("qaVisualCampaignPieces", {
+      snapshotId: s.snapshotId,
+      order: 1,
+      file: {
+        name: "piece-2.png",
+        bytes: 10,
+        updatedAt: 1,
+        driveId: "image-2",
+        driveVersion: "1",
+        contentHash: "image-2",
+      },
+      input: { ...input, name: "piece-2.png", contentHash: "image-2", contextKey: "input-2" },
+    });
+    const pieceId = await publishPiece(
+      ctx,
+      (await ctx.db.get(s.campaignId))!,
+      itemId,
+      new Set(["image", "image-2"]),
+    );
+    const piece = (await ctx.db.get(pieceId))!;
+    return { pieceId, versionId: piece.currentVersionId! };
+  });
+  // Piece 1 fails in batch 1, then piece 2 is analyzed alone in batch 2 and passes.
+  await s.t.run(async (ctx) => {
+    const existingRun = (await ctx.db.get(s.runId))!;
+    const run1 = await ctx.db.insert("qaVisualRuns", {
+      campaign: "campaign",
+      requestedBy: s.userId,
+      ruleSetId: existingRun.ruleSetId,
+      kind: "batch",
+      state: "finished",
+      requestId: "batch-1",
+      snapshotId: s.snapshotId,
+    });
+    await ctx.db.insert("qaVisualReviews", {
+      runId: run1,
+      campaign: "campaign",
+      order: 0,
+      pieceId: s.pieceId,
+      pieceVersionId: s.pieceVersionId,
+      input,
+      status: "failed",
+      error: "Error temporal",
+      attempts: [],
+    });
+    const run2 = await ctx.db.insert("qaVisualRuns", {
+      campaign: "campaign",
+      requestedBy: s.userId,
+      ruleSetId: existingRun.ruleSetId,
+      kind: "piece",
+      state: "finished",
+      requestId: "piece-2",
+      snapshotId: s.snapshotId,
+    });
+    await ctx.db.insert("qaVisualReviews", {
+      runId: run2,
+      campaign: "campaign",
+      order: 0,
+      pieceId: second.pieceId,
+      pieceVersionId: second.versionId,
+      input: { ...input, name: "piece-2.png", contentHash: "image-2", contextKey: "input-2" },
+      status: "completed",
+      verdict: "validated",
+      attempts: [],
+    });
+  });
+  const dashboard = (await s.user.query(api.qaVisual.runs.dashboard, {
+    campaignId: s.campaignId,
+    inputs: [],
+  }))!;
+  assert.deepEqual(dashboard.campaignAi, {
+    validated: 1,
+    findings: 0,
+    partial: 0,
+    failed: 1,
+  });
+  assert.deepEqual(dashboard.failedPieceIds, [s.pieceId]);
+  assert.deepEqual(dashboard.failedNames, ["piece.png"]);
+});

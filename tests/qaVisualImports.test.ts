@@ -1481,3 +1481,31 @@ test("equivalences apply only to their campaign, to every piece or to one piece,
     ["POST", "BANNER HOR"],
   );
 });
+
+test("publishing an import with zero images does not unlock mappingCompletedAt", async (t) => {
+  const s = await setup(t);
+  await publish(s, [], "empty-despliegue");
+  const campaign = await s.db.run((ctx) => ctx.db.get(s.campaignId));
+  assert.equal(campaign?.mappingCompletedAt, undefined);
+});
+
+test("an equivalence saved during an active import schedules a follow-up sync when the import publishes", async (t) => {
+  const s = await setup(t);
+  await publish(s, [item("first")], "fp-1");
+  const running = await begin(s, [item("second")]);
+  await write(s, running, [item("second")]);
+  // While `running` is active, recording an equivalence defers a reprocess sync.
+  await s.user.mutation(internal.qaVisual.equivalences.record, {
+    campaignId: s.campaignId,
+    scope: "campaign",
+    piece: "first.png",
+    items: [{ column: "FORMATO_TIPO", csvValue: "POST", matrixValue: "Post Estático" }],
+  });
+  const whileRunning = await s.db.run((ctx) => ctx.db.get(s.campaignId));
+  assert.deepEqual(whileRunning?.pendingSync, { reprocess: true });
+  await s.db.mutation(internal.qaVisual.imports.publish, running);
+  const afterPublish = await s.db.run((ctx) => ctx.db.get(s.campaignId));
+  assert.equal(afterPublish?.pendingSync, undefined);
+  assert.ok(afterPublish?.activeImportId, "follow-up sync was queued after publish");
+  assert.notEqual(afterPublish?.activeImportId, running.importId);
+});

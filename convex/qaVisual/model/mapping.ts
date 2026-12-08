@@ -135,7 +135,9 @@ export const ROW_COLUMNS = [
   "ALTO_PX",
   "TXT_PRODUCTO",
   "OFERTA",
+  "TXT_PRECIO",
   "SLOT_FECHA",
+  "SLOT_CTA",
 ];
 const MAX_LISTED = 600;
 

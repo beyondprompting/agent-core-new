@@ -34,12 +34,10 @@ export const list = internalQuery({
     const rows = await ctx.db
       .query("qaVisualLinkOverrides")
       .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
+      .filter((q) => q.eq(q.field("revokedAt"), undefined))
       .take(1000);
     return rows
-      .filter(
-        (r) =>
-          !r.revokedAt && (r.kind === "productAlias" || r.kind === "offerLink"),
-      )
+      .filter((r) => r.kind === "productAlias" || r.kind === "offerLink")
       .map((r) => ({
         kind: r.kind as "productAlias" | "offerLink",
         ...(r.pieceKey ? { pieceKey: r.pieceKey } : {}),

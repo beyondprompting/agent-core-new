@@ -50,10 +50,16 @@ export function csvTable(text: string) {
   for (let i = 0; i < csv.length; i++) {
     const char = csv[i];
     if (char === '"') {
-      if (quoted && csv[i + 1] === '"') {
+      if (quoted) {
+        if (csv[i + 1] === '"') {
+          value += '"';
+          i++;
+        } else quoted = false;
+      } else if (i === fieldStart) {
+        quoted = true;
+      } else {
         value += '"';
-        i++;
-      } else quoted = !quoted;
+      }
     } else if (
       !quoted &&
       (char === separator || char === "\n" || char === "\r")

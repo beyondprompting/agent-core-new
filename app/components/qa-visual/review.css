@@ -137,7 +137,8 @@ html.dark .qa-visual .workspace{--primary-color:#a49aff;--primary-soft:#2c2850;-
 .qa-visual .drive-notices { padding:8px 18px; color:var(--warning); border-bottom:1px solid var(--line); }
 .qa-visual .drive-notices button { text-decoration:underline; }
 .qa-visual .artboard > .artwork { height:100%; }
-.qa-visual .artwork-unavailable { display:grid; place-items:center; text-align:center; height:100%; font-size:11.5px; color:var(--muted-text); }
+.qa-visual .artwork-unavailable { display:grid; place-items:center; text-align:center; height:100%; padding:16px; font-size:11.5px; color:var(--muted-text); }
+.qa-visual .artwork-unavailable-body { display:flex; flex-direction:column; align-items:center; gap:10px; max-width:260px; }
 .qa-visual .resource-card > p { overflow-wrap:anywhere; }
 @media(max-width:850px) { .qa-visual .global-nav a:nth-child(2) { display:none; } }
 @media(max-width:620px) { .qa-visual .global-nav a:first-child { display:none; } }

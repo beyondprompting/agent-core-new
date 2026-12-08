@@ -326,7 +326,9 @@ function DeliveryForm({
         ...(message.trim() ? { message: message.trim() } : {}),
         requestId: requestId.current,
       });
-      onSent(`Ronda ${preview.nextRound} enviada al cliente · ${chosen.size} piezas`);
+      onSent(
+        `Ronda ${preview.nextRound} enviada al cliente · ${chosen.size} ${chosen.size === 1 ? "pieza" : "piezas"}`,
+      );
       onClose();
     } catch (e) {
       requestId.current = crypto.randomUUID();

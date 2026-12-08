@@ -56,6 +56,21 @@ export function CampaignSummary({
   const aiWithFindings = items.filter(
     (p) => results[p.id]?.[p.currentVersion ?? 1] === "findings",
   ).length;
+  const distinct = (values: (string | undefined)[]) => [
+    ...new Set(
+      values.map((v) => v?.trim()).filter((v): v is string => Boolean(v)),
+    ),
+  ];
+  const summarize = (values: string[]) =>
+    values.length <= 4
+      ? values.join(" · ")
+      : `${values.slice(0, 4).join(" · ")} (+${values.length - 4})`;
+  const platforms = distinct(items.map((p) => p.platform));
+  const channels = distinct(items.map((p) => p.channel));
+  const phases = distinct(items.map((p) => p.phase));
+  const formats = distinct(
+    items.map((p) => p.formatName || p.format.split(" · ")[0]),
+  );
   return (
     <div className="campaign-tab-content">
       <span className="section-eyebrow">VISTA GENERAL</span>
@@ -110,29 +125,35 @@ export function CampaignSummary({
       <h4>CONTEXTO DE LA CAMPAÑA</h4>
       <dl className="campaign-context">
         <div>
-          <dt>Cliente</dt>
-          <dd>KFC Ecuador</dd>
-        </div>
-        <div>
           <dt>Campaña</dt>
           <dd>{campaignName || "Campaña"}</dd>
         </div>
         <div>
-          <dt>Periodo</dt>
-          <dd>Octubre 2026</dd>
+          <dt>Piezas</dt>
+          <dd>{items.length}</dd>
         </div>
         <div>
-          <dt>Objetivo</dt>
-          <dd>Descargas</dd>
+          <dt>Formatos</dt>
+          <dd>{formats.length ? summarize(formats) : "—"}</dd>
         </div>
-        <div>
-          <dt>Canales</dt>
-          <dd>Domicilio · Express</dd>
-        </div>
-        <div>
-          <dt>Medio</dt>
-          <dd>Meta</dd>
-        </div>
+        {phases.length > 0 && (
+          <div>
+            <dt>Fases</dt>
+            <dd>{summarize(phases)}</dd>
+          </div>
+        )}
+        {channels.length > 0 && (
+          <div>
+            <dt>Canales</dt>
+            <dd>{summarize(channels)}</dd>
+          </div>
+        )}
+        {platforms.length > 0 && (
+          <div>
+            <dt>Medios</dt>
+            <dd>{summarize(platforms)}</dd>
+          </div>
+        )}
       </dl>
       <h4>REVISIÓN POR PIEZA</h4>
       <div className="overview-piece-list">

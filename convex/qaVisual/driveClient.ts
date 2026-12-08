@@ -1,6 +1,6 @@
 "use node";
 
-import { createHash, createSign, randomUUID } from "node:crypto";
+import { createHash, createSign } from "node:crypto";
 import { normalize } from "./model/normalize";
 
 const tokenUrl = "https://oauth2.googleapis.com/token";
@@ -157,10 +157,13 @@ export async function getDriveFile(id: string): Promise<DriveFile | null> {
   return response.json();
 }
 
-export async function listDriveFolder(id: string) {
+export async function listDriveFolder(id: string, foldersOnly = false) {
   const files: DriveFile[] = [];
+  const filter = foldersOnly
+    ? ` and (mimeType = '${folderMime}' or mimeType = 'application/vnd.google-apps.shortcut')`
+    : "";
   const params = new URLSearchParams({
-    q: `'${id}' in parents and trashed = false`,
+    q: `'${id}' in parents and trashed = false${filter}`,
     fields: `nextPageToken,files(${fields})`,
     pageSize: "100",
     supportsAllDrives: "true",
@@ -193,44 +196,6 @@ export async function downloadDriveFile(file: DriveFile, maxBytes: number) {
   )
     throw new Error("El archivo de Drive cambió durante la lectura.");
   return bytes;
-}
-
-/** Uploads a new file. Requires the service account to be Editor of the folder. */
-export async function createDriveFile(
-  folderId: string,
-  name: string,
-  mimeType: string,
-  bytes: Buffer,
-): Promise<DriveFile> {
-  const boundary = `qa-visual-${randomUUID()}`;
-  const body = Buffer.concat([
-    Buffer.from(
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(
-        { name, mimeType, parents: [folderId] },
-      )}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
-    ),
-    bytes,
-    Buffer.from(`\r\n--${boundary}--`),
-  ]);
-  const params = new URLSearchParams({
-    uploadType: "multipart",
-    supportsAllDrives: "true",
-    fields,
-  });
-  const response = await fetch(
-    `https://www.googleapis.com/upload/drive/v3/files?${params}`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${await scopedToken(writeScope)}`,
-        "Content-Type": `multipart/related; boundary=${boundary}`,
-      },
-      body,
-      signal: AbortSignal.timeout(30_000),
-    },
-  );
-  await check(response);
-  return response.json();
 }
 
 /**

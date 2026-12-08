@@ -7,10 +7,8 @@ import { action, internalAction, type ActionCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { driveReviewKey } from "./analysisInput.node";
 import {
-  createProductionCsv,
   DriveFolderError,
   inspectDriveFolder,
-  type CsvCreation,
   type FolderInspection,
   type SourceSelection,
 } from "./driveSource.node";
@@ -265,13 +263,23 @@ export const chooseSources = action({
       campaignId,
     });
     if (!campaign) return { error: "La campaña ya no está disponible." };
-    const preview = await inspectDriveFolder(
-      folderUrl(campaign.driveFolderId),
-      chosen,
-      undefined,
-      undefined,
-      campaignSources(ctx, campaignId),
-    );
+    let preview: FolderInspection;
+    try {
+      const { excluded, overrides } = await savedLinks(ctx, campaignId);
+      preview = await inspectDriveFolder(
+        folderUrl(campaign.driveFolderId),
+        chosen,
+        excluded,
+        overrides,
+        campaignSources(ctx, campaignId),
+      );
+    } catch (error) {
+      console.error("QA Visual: no se pudieron verificar las fuentes", error);
+      return {
+        error:
+          "No se pudo leer la carpeta. Revisá la conexión con Google Drive e intentá de nuevo.",
+      };
+    }
     if ("error" in preview)
       return { error: preview.error, inspection: preview };
     if (!preview.ok)
@@ -283,71 +291,8 @@ export const chooseSources = action({
       campaignId,
       sourceSelection: preview.selection,
     });
+    await rememberCheck(ctx, campaignId, preview);
     return {};
-  },
-});
-
-/**
- * Generates the production CSV from the matrix and saves it in the production folder
- * (EDITABLES or the chosen one). Works before registering (folderUrl) and from «Elegir
- * fuentes» (campaignId). The returned inspection already selects the new file.
- */
-export const createCsv = action({
-  args: {
-    folderUrl: v.optional(v.string()),
-    campaignId: v.optional(v.id("qaVisualCampaigns")),
-    ...selection,
-  },
-  handler: async (
-    ctx,
-    { folderUrl: url, campaignId, ...chosen },
-  ): Promise<CsvCreation & { inspection?: FolderInspection }> => {
-    await ctx.runQuery(internal.qaVisual.access.viewerIsQaAdmin, {});
-    let target = url;
-    const current: SourceSelection = chosen;
-    const sources = campaignSources(ctx, campaignId);
-    if (campaignId) {
-      const campaign = await ctx.runQuery(
-        internal.qaVisual.campaigns.getEditable,
-        { campaignId },
-      );
-      if (!campaign) return { error: "La campaña ya no está disponible." };
-      target = folderUrl(campaign.driveFolderId);
-    }
-    if (!target) return { error: "Pegá un enlace de carpeta de Google Drive." };
-    let result: CsvCreation;
-    try {
-      result = await createProductionCsv(target, current, sources);
-    } catch (error) {
-      console.error("QA Visual: no se pudo crear el CSV de producción", error);
-      const message = error instanceof Error ? error.message : "";
-      return {
-        error: /Plantilla|PRODUCCION|matriz/i.test(message)
-          ? message
-          : "No se pudo crear el CSV. Revisá la matriz y la conexión con Google Drive e intentá de nuevo.",
-      };
-    }
-    if (!result.created) return result;
-    // Drive may take a moment to list a new file: retry before reporting it missing.
-    let inspection: FolderInspection | undefined;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (attempt) await new Promise((resolve) => setTimeout(resolve, 1000));
-      inspection = await inspectDriveFolder(
-        target,
-        { ...current, csvFileId: result.created.id },
-        undefined,
-        undefined,
-        sources,
-      ).catch(() => undefined);
-      if (
-        inspection &&
-        "folder" in inspection &&
-        inspection.selection.csvFileId === result.created.id
-      )
-        break;
-    }
-    if (campaignId) await rememberCheck(ctx, campaignId, inspection);
-    return { ...result, inspection };
   },
 });
 
@@ -532,13 +477,25 @@ export const applyCsvFix = action({
       edits,
       ...(model && edits.some((e) => e.origin === "ai") ? { model } : {}),
     });
-    const inspection = await inspectDriveFolder(
-      target.url,
-      chosen,
-      target.excluded,
-      target.overrides,
-      target.sources,
-    ).catch(() => undefined);
+    // Drive listing can briefly lag behind PATCH; retry until the new version is visible.
+    let inspection: FolderInspection | undefined;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, 600));
+      inspection = await inspectDriveFolder(
+        target.url,
+        chosen,
+        target.excluded,
+        target.overrides,
+        target.sources,
+      ).catch(() => undefined);
+      if (
+        inspection &&
+        "folder" in inspection &&
+        inspection.mapping?.status === "ready" &&
+        inspection.mapping.csv.version !== previousVersion
+      )
+        break;
+    }
     if (target.campaign)
       await rememberCheck(ctx, target.campaign._id, inspection);
     return { ...response, inspection };

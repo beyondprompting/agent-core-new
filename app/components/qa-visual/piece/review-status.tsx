@@ -167,8 +167,14 @@ export function ReviewStatusBar({
               className="qa-reanalyze"
               disabled={reanalyzing}
               onClick={onReanalyze}
-              title={reanalyzing ? "Esta pieza ya se está analizando" : "Volver a analizar esta versión"}
-              aria-label={`Volver a analizar ${pieceName}, versión ${version}`}
+              title={
+                reanalyzing
+                  ? "Esta pieza ya se está analizando"
+                  : !ai.status
+                    ? "Analizar esta versión"
+                    : "Volver a analizar esta versión"
+              }
+              aria-label={`${!ai.status ? "Analizar" : "Volver a analizar"} ${pieceName}, versión ${version}`}
             >
               <RotateCcw size={13} />
             </button>

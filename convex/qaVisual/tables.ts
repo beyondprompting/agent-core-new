@@ -377,6 +377,8 @@ export const qaVisualTables = {
     lastSyncedAt: v.optional(v.number()),
     syncError: v.optional(v.string()),
     syncNeedsSources: v.optional(v.boolean()),
+    /** Follow-up import queued when a CSV fix or equivalence lands while an import is running. */
+    pendingSync: v.optional(v.object({ reprocess: v.boolean() })),
     /** Mapping of the last import (§5.5): pieces without a CSV row or matrix order. */
     mappingCheck: v.optional(
       v.object({

@@ -126,8 +126,18 @@ export function InternalCarousel({
                 <button
                   className="icon-button"
                   disabled={reanalyzing}
-                  title="Volver a analizar esta versión"
-                  aria-label="Volver a analizar esta versión"
+                  title={
+                    reanalyzing
+                      ? "Esta pieza ya se está analizando"
+                      : !aiReview.status
+                        ? "Analizar esta versión"
+                        : "Volver a analizar esta versión"
+                  }
+                  aria-label={
+                    !aiReview.status
+                      ? "Analizar esta versión"
+                      : "Volver a analizar esta versión"
+                  }
                   onClick={onReanalyze}
                 >
                   <RotateCcw size={14} />

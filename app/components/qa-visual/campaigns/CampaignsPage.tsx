@@ -30,7 +30,10 @@ export function CampaignsPage() {
   const counts = useQuery(api.qaVisual.campaigns.counts, {});
   const drafts = useQuery(api.qaVisual.campaigns.drafts, {});
   const [dialog, setDialog] = useState<
-    "new" | CampaignCardData | { draft: CampaignDraft } | null
+    | "new"
+    | { campaign: CampaignCardData; step?: "sources" | "pieces" }
+    | { draft: CampaignDraft }
+    | null
   >(null);
   const [notice, setNotice] = useState("");
   const adding = dialog === "new" || (!!dialog && "draft" in dialog);
@@ -110,7 +113,9 @@ export function CampaignsPage() {
               <CampaignCard
                 key={campaign._id}
                 campaign={campaign}
-                onChooseSources={setDialog}
+                onChooseSources={(chosen, step) =>
+                  setDialog({ campaign: chosen, step })
+                }
               />
             ))}
           </ul>
@@ -166,8 +171,13 @@ export function CampaignsPage() {
       {dialog && (
         <CampaignForm
           campaign={
-            typeof dialog === "object" && !("draft" in dialog)
-              ? dialog
+            typeof dialog === "object" && "campaign" in dialog
+              ? dialog.campaign
+              : undefined
+          }
+          initialStep={
+            typeof dialog === "object" && "campaign" in dialog
+              ? dialog.step
               : undefined
           }
           draft={

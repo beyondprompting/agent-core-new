@@ -6,6 +6,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import { analyzeReview } from "../convex/qaVisual/worker";
 import { qaGemini } from "../convex/qaVisual/qaModels";
 import { ANALYSIS_POLICY_VERSION } from "../convex/qaVisual/model/contracts";
+import { matchesExpectedFormat } from "../convex/qaVisual/model/controls";
 import { reviewResult } from "../convex/qaVisual/model/verdict";
 
 const requirements = [
@@ -291,4 +292,13 @@ test("a piece without text does not count the spelling control", () => {
   ]);
   assert.equal(result.verdict, "validated");
   assert.equal(result.coverage.requested, requirements.length);
+});
+
+test("matchesExpectedFormat handles leading dots and Spanish/English conjunctions", () => {
+  assert.equal(matchesExpectedFormat(".PNG", "PNG"), true);
+  assert.equal(matchesExpectedFormat("JPG o PNG", "PNG"), true);
+  assert.equal(matchesExpectedFormat("JPG o PNG", "JPEG"), true);
+  assert.equal(matchesExpectedFormat("JPG y PNG", "JPEG"), true);
+  assert.equal(matchesExpectedFormat(".jpg / .png", "JPEG"), true);
+  assert.equal(matchesExpectedFormat("JPG o PNG", "WEBP"), false);
 });

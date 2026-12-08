@@ -179,8 +179,9 @@ function Name({
 }
 
 function download(name: string, content: string) {
+  const withBom = content.startsWith("\uFEFF") ? content : `\uFEFF${content}`;
   const url = URL.createObjectURL(
-    new Blob([content], { type: "text/csv;charset=utf-8" }),
+    new Blob([withBom], { type: "text/csv;charset=utf-8" }),
   );
   const link = document.createElement("a");
   link.href = url;
@@ -232,13 +233,17 @@ function choiceEdits(
   choices: Record<string, Choice>,
   rows: Ready["freeRows"],
   suggestions: Map<string, Suggestion>,
+  excluding: Set<string> = new Set(),
 ): Edit[] {
   const lineOwner = new Map(
     Object.entries(choices).flatMap(([piece, c]) =>
-      c.csvLine !== undefined ? [[c.csvLine, piece] as const] : [],
+      !excluding.has(piece) && c.csvLine !== undefined
+        ? [[c.csvLine, piece] as const]
+        : [],
     ),
   );
   return problems.flatMap((problem): Edit[] => {
+    if (excluding.has(problem.piece)) return [];
     const choice = choices[problem.piece];
     const suggestion = suggestions.get(problem.piece);
     if (!choice) return [];
@@ -372,6 +377,7 @@ export function MappingPanel({
   disabled,
   loading = false,
   onBusy,
+  onRefresh,
   onChanged,
 }: {
   mapping: Mapping;
@@ -383,6 +389,8 @@ export function MappingPanel({
   /** The folder is being inspected again. */
   loading?: boolean;
   onBusy: (busy: boolean) => void;
+  /** Read-only re-check of Drive (does not mark the campaign as already updating). */
+  onRefresh?: () => void;
   /** The CSV, the exclusions or the equivalences changed: verify again. */
   onChanged: (inspection?: FolderInspection) => void;
 }) {
@@ -514,16 +522,28 @@ export function MappingPanel({
       setOpen(undefined);
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(undefined);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(undefined);
+      }
     };
     document.addEventListener("mousedown", outside);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", escape, true);
     return () => {
       document.removeEventListener("mousedown", outside);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", escape, true);
     };
   }, [open]);
   const ready = mapping.status === "ready" ? mapping : undefined;
+  // Drop pieces marked for exclusion once they are no longer unmapped.
+  useEffect(() => {
+    if (!ready) return;
+    const active = new Set(ready.problems.map((p) => p.piece));
+    setChosen((prev) =>
+      prev.every((p) => active.has(p)) ? prev : prev.filter((p) => active.has(p)),
+    );
+  }, [ready]);
   // Runs, answers and choices belong to the campaign and its sources, not to a Drive version
   // of the CSV: each answer and each choice is checked against the current rows.
   const hasCsv = Boolean(ready && selection.csvFileId);
@@ -741,9 +761,15 @@ export function MappingPanel({
   const edits = useMemo(
     () =>
       ready
-        ? choiceEdits(ready.problems, choices, ready.freeRows, suggestions)
+        ? choiceEdits(
+            ready.problems,
+            choices,
+            ready.freeRows,
+            suggestions,
+            new Set(chosen),
+          )
         : [],
-    [ready, choices, suggestions],
+    [ready, choices, suggestions, chosen],
   );
   const editsKey = JSON.stringify(edits);
   const verified =
@@ -777,6 +803,7 @@ export function MappingPanel({
     );
     setChecked(undefined);
     setAuthorized(false);
+    setFixed(undefined);
   };
   /** A choice keeps the hash of its row or order: it follows the row if lines move. */
   const anchored = (
@@ -890,6 +917,7 @@ export function MappingPanel({
         return;
       }
       discardChoices(edits.flatMap((edit) => (edit.piece ? [edit.piece] : [])));
+      setFixed(undefined);
       setScreen("summary");
       setOpen(undefined);
       setNotice(
@@ -927,7 +955,8 @@ export function MappingPanel({
     run("refresh", async () => {
       setChecked(undefined);
       setAuthorized(false);
-      onChanged();
+      setFixed(undefined);
+      (onRefresh ?? onChanged)();
     });
 
   const excludeChosen = () =>
@@ -937,7 +966,7 @@ export function MappingPanel({
         fileNames: chosen,
         note: reason,
       });
-      for (const piece of chosen) choose(piece, undefined);
+      discardChoices(chosen);
       setChosen([]);
       setReason("");
       setNotice(
@@ -1585,6 +1614,9 @@ export function MappingPanel({
     const others = order.differences.filter((d) => d.column !== column);
     const candidates = problem.candidates ?? [];
     const listing = picker.piece === piece && picker.all;
+    const canEquate = order.differences.every(
+      (d) => d.csvValue.trim() && d.matrixValue.trim(),
+    );
     return cellPanel(
       problem,
       title,
@@ -1594,13 +1626,17 @@ export function MappingPanel({
             type="button"
             role="radio"
             aria-checked={mode === "same"}
-            disabled={busy}
+            disabled={busy || !canEquate}
             onClick={() =>
               choose(piece, { order: order.row, mode: "same", scope })
             }
           >
             <b>Son lo mismo</b>
-            <small>El CSV no se cambia.</small>
+            <small>
+              {canEquate
+                ? "El CSV no se cambia."
+                : "No se puede aprobar cuando falta el dato en el CSV."}
+            </small>
           </button>
           <button
             type="button"
@@ -2012,7 +2048,7 @@ export function MappingPanel({
                     void run("approve", async () => {
                       await revoke({ campaignId, equivalenceId: row.id });
                       setNotice(
-                        "Se quitó la equivalencia. La campaña se está actualizando.",
+                        `Se quitó la equivalencia.${draft ? "" : " La campaña se está actualizando."}`,
                       );
                       onChanged();
                     })
@@ -2046,7 +2082,7 @@ export function MappingPanel({
                   void run("exclude", async () => {
                     await include({ overrideId: row.id });
                     setNotice(
-                      `«${row.name}» vuelve a analizarse. La campaña se está actualizando.`,
+                      `«${row.name}» vuelve a analizarse.${draft ? "" : " La campaña se está actualizando."}`,
                     );
                     onChanged();
                   })
@@ -2963,7 +2999,9 @@ export function MappingPanel({
                             state === "chosen"
                               ? "Desmarcar"
                               : proposal
-                                ? "Marcar la propuesta de la IA para aplicar"
+                                ? suggestions.get(piece)?.source === "code"
+                                  ? "Marcar la fila encontrada por nombre para aplicar"
+                                  : "Marcar la propuesta de la IA para aplicar"
                                 : "Primero decidí qué hacer con esta pieza"
                           }
                           checked={state === "chosen"}

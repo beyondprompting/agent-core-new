@@ -30,7 +30,10 @@ export function CampaignCard({
   onChooseSources,
 }: {
   campaign: CampaignCardData;
-  onChooseSources: (campaign: CampaignCardData) => void;
+  onChooseSources: (
+    campaign: CampaignCardData,
+    initialStep?: "sources" | "pieces",
+  ) => void;
 }) {
   const summary = useCampaignSummary(campaign);
   const refresh = useMutation(api.qaVisual.campaignSnapshots.refresh);
@@ -249,7 +252,7 @@ export function CampaignCard({
               <button
                 type="button"
                 className="qc-link-button"
-                onClick={() => onChooseSources(campaign)}
+                onClick={() => onChooseSources(campaign, "pieces")}
               >
                 Resolver
               </button>

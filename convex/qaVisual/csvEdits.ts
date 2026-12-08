@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internalMutation } from "../_generated/server";
 import { requireQaAdmin } from "./access";
-import { queueSync, syncIsRunning } from "./campaignSnapshots";
+import { queueOrDeferSync } from "./campaignSnapshots";
 
 export const csvEdit = v.object({
   csvLine: v.number(),
@@ -44,13 +44,6 @@ export const record = internalMutation({
       edits: edits.map(({ piece: _, ...edit }) => edit),
       authorizedBy: user,
     });
-    const campaign = campaignId && (await ctx.db.get(campaignId));
-    if (
-      campaign &&
-      campaign.status === "active" &&
-      !campaign.activeImportId &&
-      !(await syncIsRunning(ctx, campaign.sync))
-    )
-      await queueSync(ctx, campaign._id, false, user);
+    if (campaignId) await queueOrDeferSync(ctx, campaignId, false);
   },
 });

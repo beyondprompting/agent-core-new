@@ -157,9 +157,13 @@ function ReviewWorkspace({
     rightTab,
     toast,
   } = session;
-  const row = agent.dashboard?.reviews.find(
-    (review) => review?.name === piece.filename,
-  );
+  const findReview = (target: Piece) =>
+    agent.dashboard?.reviews.find((review) =>
+      review && "pieceId" in review && review.pieceId && target.pieceId
+        ? review.pieceId === target.pieceId
+        : review?.name === target.filename,
+    );
+  const row = findReview(piece);
   const phase =
     row?.status === "stale"
       ? "Análisis desactualizado"
@@ -224,23 +228,23 @@ function ReviewWorkspace({
   );
   const pendingCount = dashboard
     ? analyzable.filter((p) => {
-        const row = dashboard.reviews.find((r) => r?.name === p.filename);
+        const review = findReview(p);
         return (
-          !row ||
-          ["pending", "stale", "failed", "cancelled"].includes(row.status)
+          !review ||
+          ["pending", "stale", "failed", "cancelled"].includes(review.status)
         );
       }).length
     : undefined;
   // Pieces whose current analysis has findings: they can be run again with instructions.
   const findingsCount = dashboard
     ? analyzable.filter((p) => {
-        const row = dashboard.reviews.find((r) => r?.name === p.filename);
+        const review = findReview(p);
         // Same rule as the backend: the latest current completed result has findings.
         return (
-          !!row &&
-          row.status !== "stale" &&
-          "verdict" in row &&
-          row.verdict === "findings"
+          !!review &&
+          review.status !== "stale" &&
+          "verdict" in review &&
+          review.verdict === "findings"
         );
       }).length
     : undefined;
@@ -254,11 +258,26 @@ function ReviewWorkspace({
       : void agent.launch("batch", undefined, undefined, scope);
   // Analyzing pending pieces or all of them goes through the dialog with the AI instructions.
   const [confirming, setConfirming] = useState<AnalysisScope | null>(null);
-  const reanalyzePiece = piece.pieceId
+  const canReanalyzePiece = Boolean(
+    piece.pieceId &&
+      (!piece.mapping || piece.mapping === "linked") &&
+      version === (piece.currentVersion ?? 1),
+  );
+  const reanalyzePiece = canReanalyzePiece
     ? () => void agent.launch("piece", [piece.filename], [piece.pieceId!])
     : undefined;
   const percentage = total ? Math.round((finished / total) * 100) : 0;
   const complete = total > 0 && finished === total && !agent.busy;
+  const campaignAi = dashboard?.campaignAi;
+  const hasCampaignAi = Boolean(
+    dashboard?.total ||
+      (campaignAi &&
+        campaignAi.validated +
+          campaignAi.findings +
+          campaignAi.partial +
+          campaignAi.failed >
+          0),
+  );
   return (
     <>
       {confirming && (
@@ -268,7 +287,7 @@ function ReviewWorkspace({
           counts={{
             pending: pendingCount,
             findings: findingsCount,
-            all: pieces.length,
+            all: analyzable.length,
           }}
           onClose={() => setConfirming(null)}
           onStart={(scope) =>
@@ -296,7 +315,7 @@ function ReviewWorkspace({
         pendingCount={pendingCount}
         failedCount={dashboard?.failedPieceIds.length ?? 0}
         findingsCount={findingsCount}
-        totalCount={pieces.length}
+        totalCount={analyzable.length}
         hasPreviousAnalysis={hasPreviousAnalysis}
       />
       {pieces.length > 0 && (
@@ -305,16 +324,7 @@ function ReviewWorkspace({
           statuses={session.statuses}
           filters={session.filters}
           onFiltersChange={session.setFilters}
-          ai={
-            dashboard?.total
-              ? {
-                  validated: dashboard.validated ?? 0,
-                  findings: dashboard.findings ?? 0,
-                  partial: dashboard.partial ?? 0,
-                  failed,
-                }
-              : undefined
-          }
+          ai={hasCampaignAi && campaignAi ? campaignAi : undefined}
         />
       )}
       {/* The analysis bar only shows while analyzing or when something needs attention. */}

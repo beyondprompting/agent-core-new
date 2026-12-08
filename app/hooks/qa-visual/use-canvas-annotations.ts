@@ -90,7 +90,19 @@ export function useCanvasAnnotations(
   };
   const onPointerUp = () => {
     drag.current = null;
-    if (drawing && drawing.points.length > 1) onAnnotation(drawing);
+    if (drawing && drawing.points.length > 1) {
+      if (drawing.type === "rectangle") {
+        const first = drawing.points[0];
+        const last = drawing.points[drawing.points.length - 1];
+        if (
+          Math.abs(last.x - first.x) >= 0.5 &&
+          Math.abs(last.y - first.y) >= 0.5
+        )
+          onAnnotation(drawing);
+      } else {
+        onAnnotation(drawing);
+      }
+    }
     setDrawing(null);
   };
   return {

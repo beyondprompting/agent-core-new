@@ -2,22 +2,12 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import JSZip from "jszip";
-import type { ActionCtx } from "../convex/_generated/server";
 import { folderMime, type DriveFile } from "../convex/qaVisual/driveClient";
 import {
-  createProductionCsv,
   inspectDriveFolder,
   listDriveCampaign,
 } from "../convex/qaVisual/driveSource.node";
-import { createCsv } from "../convex/qaVisual/campaignRegistration";
 import { authorizeMedia } from "../convex/qaVisual/drive";
-import {
-  buildProductionCsv,
-  matrixOrders,
-} from "../convex/qaVisual/model/productionCsvBuilder";
-import { productionByPiece } from "../convex/qaVisual/model/productionCsv";
-import { buildRequirements } from "../convex/qaVisual/model/requirements";
-import { pieceKey } from "../convex/qaVisual/model/normalize";
 
 const cells = {
   A1: "CAMPAÑA",
@@ -52,14 +42,6 @@ const cells = {
   K8: "1. AUTORAPIDO HOY ALITAS",
   L8: "1. $4,50",
 };
-const matrix = {
-  name: "MATRIZ.xlsx",
-  cells: Object.entries(cells).map(([cell, text]) => ({
-    sheet: "PRODUCCION",
-    cell,
-    text,
-  })),
-};
 const images = [
   {
     name: "post_domicilio_festin_de_locura_hoy.png",
@@ -70,46 +52,6 @@ const images = [
   { name: "combo_familiar_express_octubre_21.png" },
   { name: "expectativa.png" },
 ];
-
-test("the generated CSV has one row per matrix order and links each unambiguous image", () => {
-  assert.equal(matrixOrders(matrix).length, 4);
-  const built = buildProductionCsv(matrix, images);
-  assert.equal(built.orders, 4);
-  assert.equal(built.assigned, 3);
-  assert.deepEqual(built.unassignedImages, ["expectativa.png"]);
-  assert.ok(built.text.startsWith("﻿ID_PIEZA;TXT_PRODUCTO;TXT_PRECIO"));
-
-  // The file is read by the same parser and linker as an agency CSV.
-  const production = productionByPiece(built.text);
-  assert.ok(production["f8_01_post_alitas"], "orders without image keep an ID");
-  for (const image of images.slice(0, 3)) {
-    const row = production[pieceKey(image.name)];
-    assert.ok(row, image.name);
-    const { requirements, issues } = buildRequirements(matrix, image.name, row);
-    assert.ok(
-      !issues.some((i) => /row_missing|row_ambiguous/.test(i.code)),
-      `${image.name}: ${issues.map((i) => i.code).join(", ")}`,
-    );
-    const product = requirements.find((r) => r.ruleId === "product")!;
-    assert.equal(product.status, "ready", image.name);
-  }
-  assert.equal(production[pieceKey(images[2].name)].product, "COMBO FAMILIAR");
-  assert.equal(production[pieceKey(images[2].name)].price, "$12,50");
-  // The generated CSV copies the matrix text, so it links without equivalences.
-  assert.equal(
-    production[pieceKey(images[1].name)].format,
-    "STORIES ESTÁTICAS",
-  );
-});
-
-test("two images that fit the same order are left for a person to resolve", () => {
-  const built = buildProductionCsv(matrix, [
-    { name: "post_festin_de_locura_a.png", width: 1080, height: 1080 },
-    { name: "post_festin_de_locura_b.png", width: 1080, height: 1080 },
-  ]);
-  assert.equal(built.assigned, 0);
-  assert.equal(built.unassignedImages.length, 2);
-});
 
 const privateKey = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -260,12 +202,41 @@ test("VISUALES is detected as the pieces folder and other sources can be any fol
     editablesFolderId: "csv-folder",
     excelFileId: "excel",
   });
-  assert.equal(chosen.canCreateCsv, true);
-  assert.equal(chosen.csvFolder?.name, "Producción / CSV");
   assert.equal(
     chosen.checks.find((c) => c.key === "EDITABLES")?.status,
     "missing",
   );
+
+  // Google Sheets named *.xlsx are rejected as unsupported spreadsheets, not listed as .xlsx.
+  const d = await drive(t);
+  d.listings.client = [
+    {
+      id: "sheet-as-xlsx",
+      name: "MATRIZ.xlsx",
+      mimeType: "application/vnd.google-apps.spreadsheet",
+      version: "1",
+    },
+  ];
+  const sheetCheck = await inspectDriveFolder(url, {
+    resourcesFolderId: "client",
+    editablesFolderId: "csv-folder",
+  });
+  assert.ok("folder" in sheetCheck);
+  assert.equal(sheetCheck.matrices.length, 0);
+  assert.match(
+    sheetCheck.checks.find((c) => c.key === "RECURSOS")?.detail ?? "",
+    /convertí la matriz a \.xlsx/i,
+  );
+
+  // Mobile, Workspace domain and /open?id= Drive URLs are accepted.
+  for (const variant of [
+    "https://drive.google.com/drive/mobile/folders/root",
+    "https://drive.google.com/a/example.com/drive/folders/root",
+    "https://drive.google.com/open?id=root",
+  ]) {
+    const res = await inspectDriveFolder(variant);
+    assert.ok("folder" in res && res.folder.id === "root", variant);
+  }
 
   // Folders outside the shared folder are never read, even if the account can see them.
   const outside = await inspectDriveFolder(url, {
@@ -303,93 +274,6 @@ test("a sync without the chosen folders asks for sources; with them it reads eve
   assert.equal(listed.csv?.id, "csv");
   assert.equal(listed.deployment?.folderId, "visuals");
   assert.equal(listed.inventory.pieces.length, 4);
-});
-
-test("the CSV is generated from the matrix and saved in the chosen production folder", async (t) => {
-  const d = await drive(t);
-  const selection = {
-    resourcesFolderId: "client",
-    editablesFolderId: "csv-folder",
-  };
-  d.respond(() => {
-    d.listings["csv-folder"].push({
-      id: "new-csv",
-      name: "CAMPANA_SIN_NOMBRES_QA_VISUAL.csv",
-      mimeType: "text/csv",
-      version: "1",
-    });
-    return Response.json({ id: "new-csv" });
-  });
-  const action = createCsv as unknown as {
-    _handler(
-      ctx: ActionCtx,
-      args: Record<string, string>,
-    ): ReturnType<typeof createProductionCsv> &
-      Promise<{ inspection?: unknown }>;
-  };
-  const result = await action._handler(
-    { runQuery: async () => true } as unknown as ActionCtx,
-    { folderUrl: url, ...selection },
-  );
-  assert.equal(result.error, undefined);
-  assert.deepEqual(result.created, {
-    id: "new-csv",
-    name: "CAMPANA_SIN_NOMBRES_QA_VISUAL.csv",
-    orders: 4,
-    assigned: 3,
-    unassigned: 1,
-  });
-  assert.equal(d.uploads.length, 1);
-  assert.equal(d.uploads[0].url.searchParams.get("uploadType"), "multipart");
-  assert.match(d.uploads[0].body, /"parents":\["csv-folder"\]/);
-  assert.match(d.uploads[0].body, /ID_PIEZA;TXT_PRODUCTO/);
-  const inspection = (
-    result as { inspection?: { ok: boolean; selection: object } }
-  ).inspection;
-  assert.equal(inspection?.ok, true);
-  assert.deepEqual(inspection?.selection, {
-    ...selection,
-    excelFileId: "excel",
-    csvFileId: "new-csv",
-  });
-});
-
-test("when Drive refuses the upload the CSV can still be downloaded", async (t) => {
-  const d = await drive(t);
-  d.respond(() =>
-    Response.json(
-      { error: { errors: [{ reason: "storageQuotaExceeded" }] } },
-      { status: 403 },
-    ),
-  );
-  const result = await createProductionCsv(url, {
-    resourcesFolderId: "client",
-    editablesFolderId: "csv-folder",
-  });
-  assert.match(result.error!, /Mi unidad/);
-  assert.equal(result.created, undefined);
-  assert.equal(result.download?.orders, 4);
-  assert.match(result.download!.content, /F8_01_POST_ALITAS/);
-
-  d.respond(() => Response.json({ error: {} }, { status: 403 }));
-  const denied = await createProductionCsv(url, {
-    resourcesFolderId: "client",
-    editablesFolderId: "csv-folder",
-  });
-  assert.match(denied.error!, /Editor/);
-
-  d.listings["csv-folder"].push({
-    id: "csv",
-    name: "PEDIDO.csv",
-    mimeType: "text/csv",
-    version: "1",
-  });
-  const existing = await createProductionCsv(url, {
-    resourcesFolderId: "client",
-    editablesFolderId: "csv-folder",
-  });
-  assert.match(existing.error!, /ya tiene un CSV/);
-  assert.equal(d.uploads.length, 2);
 });
 
 test("original images are served from the chosen pieces folder", async (t) => {

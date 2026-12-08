@@ -37,6 +37,7 @@ export const sourceSelectionKey = (s: Infer<typeof mappingSources> = {}) =>
  */
 export const reviewDeps = v.object({
   version: v.number(),
+  kind: v.optional(v.union(v.literal("row"), v.literal("order"))),
   /** Name, state and size of the piece. */
   piece: v.string(),
   /** Hashes of its own rows: the CSV row of a matrix problem, the rows of a repeated ID. */
@@ -176,7 +177,11 @@ function ranked(problem: DepsProblem, freeRows: KeyRow[]) {
 export const answerFits = (
   deps: ReviewDeps | undefined,
   status: MappingProblem["status"],
-) => !deps || deps.offered.length > 0 === isRowProblem(status);
+) => {
+  if (!deps) return true;
+  if (deps.kind) return (deps.kind === "row") === isRowProblem(status);
+  return deps.offered.length > 0 === isRowProblem(status);
+};
 
 /** {@link reviewDeps} of a piece with the current data of the panel or of the review. */
 export function reviewDepsOf(
@@ -197,6 +202,7 @@ export function reviewDepsOf(
   const last = offered[offered.length - 1];
   return {
     version: REVIEW_INPUT_VERSION,
+    kind: rowProblem ? "row" : "order",
     piece: hash(
       JSON.stringify([
         problem.piece,

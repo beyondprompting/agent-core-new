@@ -565,7 +565,7 @@ async function publishManifest(
     // §5.5: a new campaign opens once every piece is linked or excluded. Campaigns already
     // reviewed before the mapping check never lock; new unlinked pieces wait apart.
     ...(!campaign.mappingCompletedAt &&
-    (unmapped === 0 ||
+    ((unmapped === 0 && row.counts.images > 0) ||
       (!campaign.mappingCheck && publishedId(campaign) !== undefined))
       ? { mappingCompletedAt: Date.now() }
       : {}),
@@ -573,6 +573,28 @@ async function publishManifest(
   // Keep the existing image runner; moving images to their own pool is stage 3.
   await queueImageWarmup(ctx, row._id);
 }
+
+/** Starts any follow-up sync deferred while this import was running. */
+async function drainPendingSync(
+  ctx: MutationCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+) {
+  const campaign = await ctx.db.get(campaignId);
+  if (!campaign || campaign.status !== "active" || !campaign.pendingSync)
+    return;
+  const { reprocess } = campaign.pendingSync;
+  await ctx.db.patch(campaignId, { pendingSync: undefined });
+  await requestImport(
+    ctx,
+    campaignId,
+    reprocess && campaign.currentImportId
+      ? "reprocess"
+      : campaign.currentImportId || campaign.currentSnapshotId
+        ? "manual"
+        : "register",
+  );
+}
+
 /** Only a refresh someone asked for ("Actualizar desde Drive") starts the analysis on its own. */
 async function analyzeRefreshed(
   ctx: MutationCtx,
@@ -593,6 +615,7 @@ export const publish = internalMutation({
       throw new Error("Importación sin preparar.");
     await publishManifest(ctx, current.campaign, current.row);
     await analyzeRefreshed(ctx, current.row, current.row._id);
+    await drainPendingSync(ctx, current.campaign._id);
     return true;
   },
 });
@@ -627,6 +650,7 @@ export const reuse = internalMutation({
     if (current.row.planStorageId)
       await ctx.storage.delete(current.row.planStorageId);
     await ctx.db.delete(current.row._id);
+    await drainPendingSync(ctx, current.campaign._id);
     return true;
   },
 });
@@ -644,14 +668,16 @@ async function failImport(
     updatedAt: Date.now(),
   });
   const campaign = await ctx.db.get(row.campaignId);
-  if (campaign?.activeImportId === row._id)
+  if (campaign?.activeImportId === row._id) {
     await ctx.db.patch(campaign._id, {
       activeImportId: undefined,
       syncError: error?.message,
-      // A missing CSV is resolved from «Elegir fuentes» (pick another folder or create it).
+      // A missing CSV is resolved from «Elegir fuentes».
       syncNeedsSources:
         error?.code === "needs_source" || error?.code === "csv_missing",
     });
+    await drainPendingSync(ctx, campaign._id);
+  }
   await ctx.scheduler.runAfter(0, internal.qaVisual.imports.cleanup, {
     importId: row._id,
   });

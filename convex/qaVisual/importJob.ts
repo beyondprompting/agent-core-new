@@ -351,7 +351,12 @@ export const run = internalAction({
             .map((f) => [f.driveId, f.contentHash, f.name])
             .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
           overrides: context.overrides.map((o) => [o._id, o._creationTime]),
-          equivalences: equivalences.map((e) => [e.column, e.from, e.to]),
+          equivalences: equivalences.map((e) => [
+            e.column,
+            e.from,
+            e.to,
+            e.pieceKey ?? "",
+          ]),
           selection: begun.campaign.sourceSelection ?? {},
           rules: confirmedRulesConfig(begun.campaign.driveFolderId) ?? null,
         });

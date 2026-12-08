@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { useMutation } from "convex/react";
 import { CircleHelp, ImageIcon, Plus, ShieldCheck, ZoomIn, ZoomOut } from "lucide-react";
 
+import { api } from "@/convex/_generated/api";
 import { Artwork } from "@/app/components/qa-visual/shared/visuals";
 import { CanvasCommentMarkers } from "./CanvasCommentMarkers";
 import type { ReviewSession } from "@/app/hooks/qa-visual/use-review-session";
@@ -33,11 +35,24 @@ export function ReviewCanvas({
 }: {
   session: ReviewSession;
 }) {
+  const retryImage = useMutation(api.qaVisual.imageWarmup.retryImage);
+  const [retryingImage, setRetryingImage] = useState(false);
   const [imageSize, setImageSize] = useState<{
     src: string;
     width: number;
     height: number;
   }>();
+  const handleRetryImage =
+    piece.pieceVersionId && piece.imageError
+      ? async () => {
+          setRetryingImage(true);
+          try {
+            await retryImage({ pieceVersionId: piece.pieceVersionId! });
+          } finally {
+            setRetryingImage(false);
+          }
+        }
+      : undefined;
   const dimensions = imageSize?.src === piece.image ? imageSize : piece;
   const ratio =
     dimensions.width && dimensions.height
@@ -73,6 +88,8 @@ export function ReviewCanvas({
               key={piece.image}
               piece={piece}
               eager
+              onRetryImage={handleRetryImage}
+              retryingImage={retryingImage}
               onDimensions={(width, height) =>
                 setImageSize({ src: piece.image, width, height })
               }

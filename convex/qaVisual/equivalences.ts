@@ -8,7 +8,11 @@ import {
 } from "../_generated/server";
 import type { Doc } from "../_generated/dataModel";
 import { requireCampaign, requireQaAdmin } from "./access";
-import { queueSync, syncIsRunning } from "./campaignSnapshots";
+import {
+  queueOrDeferSync,
+  queueSync,
+  syncIsRunning,
+} from "./campaignSnapshots";
 import type { LinkOverride } from "./model/contracts";
 import { equivalenceKey, IDENTITY_COLUMNS } from "./model/mapping";
 import { pieceKey } from "./model/normalize";
@@ -32,11 +36,11 @@ export const equivalence = v.object({
  * removed (`client`) apply only to the campaign that approved them, as `campaign` rows.
  */
 async function active(ctx: QueryCtx, campaign: Doc<"qaVisualCampaigns">) {
-  const rows = await ctx.db
+  return ctx.db
     .query("qaVisualEquivalences")
     .withIndex("by_campaign", (q) => q.eq("campaignId", campaign._id))
+    .filter((q) => q.eq(q.field("revokedAt"), undefined))
     .take(MAX);
-  return rows.filter((row) => !row.revokedAt);
 }
 
 /** «Only this piece» needs the piece; a row without it applies to the whole campaign. */
@@ -129,12 +133,7 @@ export const record = internalMutation({
       });
       added++;
     }
-    if (
-      added &&
-      !campaign.activeImportId &&
-      !(await syncIsRunning(ctx, campaign.sync))
-    )
-      await queueSync(ctx, campaignId, true, user);
+    if (added) await queueOrDeferSync(ctx, campaignId, true);
     return { added };
   },
 });

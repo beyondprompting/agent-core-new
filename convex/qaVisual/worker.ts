@@ -21,6 +21,7 @@ import {
 } from "./model/contracts";
 import {
   canEvaluate,
+  matchesExpectedFormat,
   resolveSpellingControl,
   resolveVisualControl,
 } from "./model/controls";
@@ -137,12 +138,7 @@ export async function analyzeReview(
         const matches =
           rule.id === "dimensions"
             ? requirement.expected === observed
-            : requirement
-                .expected!.toUpperCase()
-                .split(/\s*[/,]\s*/)
-                .some(
-                  (format) => (format === "JPG" ? "JPEG" : format) === observed,
-                );
+            : matchesExpectedFormat(requirement.expected!, observed);
         results.push({
           ...base,
           method: "deterministic",
@@ -318,6 +314,12 @@ export async function analyzeReview(
         },
       };
     } catch (error) {
+      console.error("QA Visual: error al analizar pieza", {
+        provider,
+        model: config.modelId,
+        piece: input.name,
+        error,
+      });
       const apiError = APICallError.isInstance(error);
       const invalid =
         NoObjectGeneratedError.isInstance(error) ||

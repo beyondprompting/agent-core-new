@@ -19,11 +19,17 @@ export function PieceHistory({ session }: { session: ReviewSession }) {
       title: "Revisión de IA",
       body:
         review.error ??
-        {
-          validated: "Validada",
-          findings: "Con hallazgos",
-          partial: "Incompleta",
-        }[review.verdict ?? "partial"],
+        (review.verdict
+          ? {
+              validated: "Validada",
+              findings: "Con hallazgos",
+              partial: "Incompleta",
+            }[review.verdict]
+          : review.status === "cancelled"
+            ? "Cancelada"
+            : review.status === "failed"
+              ? "Con error"
+              : "En progreso"),
     });
   for (const d of data?.decisions ?? [])
     events.push({

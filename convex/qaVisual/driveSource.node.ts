@@ -5,8 +5,7 @@ import type {
   QaPieceFile,
 } from "../../app/lib/qa-visual/source";
 import { productionByPiece } from "./model/productionCsv";
-import { buildProductionCsv } from "./model/productionCsvBuilder";
-import { normalize } from "./model/normalize";
+import { pieceKey } from "./model/normalize";
 import type { LinkOverride } from "./model/contracts";
 import {
   mappingReport,
@@ -16,7 +15,6 @@ import {
 import { parseClientMatrix } from "./clientMatrix.node";
 import {
   campaignFolders,
-  createDriveFile,
   DriveRequestError,
   resolveFolderShortcut,
   csvLimit,
@@ -118,9 +116,16 @@ export type SourceSelection = {
   deploymentFolderId?: string;
 };
 
+const isGoogleDocOrShortcut = (file: DriveFile) =>
+  file.mimeType === "application/vnd.google-apps.spreadsheet" ||
+  file.mimeType === "application/vnd.google-apps.shortcut";
+
 function matrixCandidates(files: DriveFile[]) {
   return files.filter(
-    (file) => !file.name.startsWith("~$") && /\.xlsx$/i.test(file.name),
+    (file) =>
+      !file.name.startsWith("~$") &&
+      !isGoogleDocOrShortcut(file) &&
+      /\.xlsx$/i.test(file.name),
   );
 }
 function unsupportedMatrix(files: DriveFile[]) {
@@ -133,7 +138,10 @@ function unsupportedMatrix(files: DriveFile[]) {
 /** Every CSV of the production folder is a candidate, whatever its name (like the matrices). */
 function csvCandidatesOf(files: DriveFile[]) {
   return files.filter(
-    (file) => !file.name.startsWith("~$") && /\.csv$/i.test(file.name),
+    (file) =>
+      !file.name.startsWith("~$") &&
+      !isGoogleDocOrShortcut(file) &&
+      /\.csv$/i.test(file.name),
   );
 }
 function pick(candidates: DriveFile[], chosen?: string) {
@@ -163,9 +171,6 @@ export type FolderInspection =
       csvs: { id: string; name: string }[];
       images: number;
       selection: SourceSelection;
-      /** No CSV in the production folder and a matrix is chosen: QA Visual can generate it. */
-      canCreateCsv: boolean;
-      csvFolder?: { id: string; name: string; canWrite: boolean };
       /** Pieces ↔ CSV ↔ matrix check, once the three sources are found (§5.5). */
       mapping?: FolderMapping;
     };
@@ -211,13 +216,21 @@ const byName = (a: DriveFile, b: DriveFile) =>
 
 /** Folder listings are shared when the same folder holds more than one source. */
 function folderLister() {
-  const cache = new Map<string, Promise<DriveFile[]>>();
-  return (id: string) => {
-    let files = cache.get(id);
-    if (!files) {
-      files = listDriveFolder(id).then((list) => list.sort(byName));
-      cache.set(id, files);
+  const full = new Map<string, Promise<DriveFile[]>>();
+  const folders = new Map<string, Promise<DriveFile[]>>();
+  return (id: string, foldersOnly = false) => {
+    const existing = full.get(id);
+    if (existing) return existing;
+    if (foldersOnly) {
+      let cached = folders.get(id);
+      if (!cached) {
+        cached = listDriveFolder(id, true).then((list) => list.sort(byName));
+        folders.set(id, cached);
+      }
+      return cached;
     }
+    const files = listDriveFolder(id).then((list) => list.sort(byName));
+    full.set(id, files);
     return files;
   };
 }
@@ -350,7 +363,7 @@ async function inBatches<T, R>(
 async function folderOptions(
   root: DriveFile,
   children: DriveFile[],
-  list: (id: string) => Promise<DriveFile[]>,
+  list: (id: string, foldersOnly?: boolean) => Promise<DriveFile[]>,
 ): Promise<FolderOption[]> {
   const options: FolderOption[] = [
     { id: root.id, name: `${root.name} (carpeta compartida)` },
@@ -358,17 +371,19 @@ async function folderOptions(
   const subfolders = children.filter(isDriveFolder).sort(byName).slice(0, 60);
   const nested = await inBatches(subfolders, 8, async (folder) => {
     const id = folder.shortcutDetails?.targetId ?? folder.id;
-    const files = await list(id).catch(() => [] as DriveFile[]);
+    const files = await list(id, true).catch(() => [] as DriveFile[]);
     return {
       folder,
       id,
-      inner: files.filter((f) => f.mimeType === folderMime),
+      inner: files.filter(isDriveFolder),
     };
   });
   for (const { folder, id, inner } of nested) {
     options.push({ id, name: folder.name });
-    for (const sub of inner.slice(0, 40))
-      options.push({ id: sub.id, name: `${folder.name} / ${sub.name}` });
+    for (const sub of inner.slice(0, 40)) {
+      const subId = sub.shortcutDetails?.targetId ?? sub.id;
+      options.push({ id: subId, name: `${folder.name} / ${sub.name}` });
+    }
   }
   return options.slice(0, 300);
 }
@@ -447,7 +462,7 @@ export async function inspectDriveFolder(
       status: "ok",
       title: root.name,
       detail:
-        "Accesible para QA Visual. Solo se escribe en Drive si pedís crear o corregir el CSV de producción; la matriz del cliente nunca se modifica.",
+        "Accesible para QA Visual. Solo se escribe en Drive si pedís corregir el CSV de producción; la matriz del cliente nunca se modifica.",
     },
   ];
   for (const role of campaignFolders) {
@@ -463,10 +478,6 @@ export async function inspectDriveFolder(
       });
   }
   const images = deployment.filter((file) => file.version && imageMime(file));
-  const editables = roles.EDITABLES.ok ? roles.EDITABLES : undefined;
-  const canCreateCsv = Boolean(
-    editables && listings.has("EDITABLES") && !csvs.length && matrix,
-  );
   const named = (role: CampaignFolder) => {
     const result = roles[role];
     return result.ok ? result.name : roleName[role];
@@ -509,9 +520,7 @@ export async function inspectDriveFolder(
         ? {
             status: "missing" as const,
             title: `${named("EDITABLES")} · falta el CSV de producción`,
-            detail: canCreateCsv
-              ? "Podés crearlo a partir de la matriz: QA Visual arma una fila por pedido y lo guarda en esta carpeta."
-              : "Subí el CSV de producción. También se puede crear desde la matriz cuando esté elegida.",
+            detail: "Subí el CSV de producción en formato .csv o elegí otra carpeta.",
           }
         : csv
           ? {
@@ -581,17 +590,7 @@ export async function inspectDriveFolder(
       ...(matrix ? { excelFileId: matrix.id } : {}),
       ...(csv ? { csvFileId: csv.id } : {}),
     },
-    canCreateCsv,
     mapping: await folderMapping(state, excluded, overrides, sources),
-    ...(editables
-      ? {
-          csvFolder: {
-            id: editables.id,
-            name: editables.name,
-            canWrite: editables.canAddChildren,
-          },
-        }
-      : {}),
   };
 }
 
@@ -605,9 +604,13 @@ function parseFolderUrl(url: string) {
       !link.username &&
       !link.password
     ) {
-      id = link.pathname.match(
-        /^\/drive\/(?:u\/\d+\/)?folders\/([a-zA-Z0-9_-]{1,150})\/?$/,
-      )?.[1];
+      id =
+        link.pathname.match(
+          /^\/(?:a\/[^/]+\/)?drive\/(?:(?:u\/\d+|mobile)\/)?folders\/([a-zA-Z0-9_-]{1,150})\/?$/,
+        )?.[1] ??
+        (link.pathname === "/open"
+          ? link.searchParams.get("id")?.match(/^[a-zA-Z0-9_-]{1,150}$/)?.[0]
+          : undefined);
     }
   } catch {
     // Invalid URLs use the same message as unsupported Drive links.
@@ -705,12 +708,12 @@ export async function listDriveCampaign(
         ? selection.csvFileId
           ? `El CSV elegido ya no está en «${editables.name}». Elegí cuál usar desde «Elegir fuentes».`
           : `Hay más de un CSV en «${editables.name}». Elegí cuál usar desde «Elegir fuentes».`
-        : `No se encontró el CSV de producción en «${editables.name}». Podés crearlo a partir de la matriz desde «Elegir fuentes».`,
+        : `No se encontró el CSV de producción en «${editables.name}». Subilo en formato .csv o elegí otra carpeta desde «Elegir fuentes».`,
     );
 
   if (strict && editables && !csvCandidates.length)
     throw new DriveFolderError(
-      `No se encontró el CSV de producción en «${editables.name}». Podés crearlo a partir de la matriz desde «Elegir fuentes».`,
+      `No se encontró el CSV de producción en «${editables.name}». Subilo en formato .csv o elegí otra carpeta desde «Elegir fuentes».`,
       "csv_missing",
     );
   const pieces = await deploymentPieces(deployment?.files ?? []);
@@ -747,100 +750,6 @@ export async function listDriveCampaign(
     },
     needsSources,
   };
-}
-
-export type CsvCreation = {
-  error?: string;
-  created?: {
-    id: string;
-    name: string;
-    orders: number;
-    assigned: number;
-    unassigned: number;
-  };
-  /** When Drive refuses the upload, the browser can still download the file. */
-  download?: {
-    name: string;
-    content: string;
-    orders: number;
-    assigned: number;
-    unassigned: number;
-  };
-};
-
-function csvWriteError(error: DriveRequestError, folder: string) {
-  if (error.reason === "storageQuotaExceeded")
-    return `Google no deja que la cuenta de servicio guarde archivos propios en «Mi unidad». Descargá el CSV y subilo a «${folder}», o usá una unidad compartida.`;
-  if (error.status === 403 || error.status === 404)
-    return `La cuenta de servicio no puede escribir en «${folder}». Compartí esa carpeta como Editor o descargá el CSV y subilo manualmente.`;
-  return `Google Drive no aceptó el archivo (HTTP ${error.status}). Podés descargar el CSV y subirlo manualmente.`;
-}
-
-/**
- * Creates the production CSV from the chosen matrix and saves it in the production folder
- * (EDITABLES or the folder the user chose). The only write QA Visual makes in Drive.
- */
-export async function createProductionCsv(
-  url: string,
-  selection: SourceSelection = {},
-  sources: SourceCache = driveSources,
-): Promise<CsvCreation> {
-  const state = await readFolderState(url, selection);
-  if ("error" in state) return { error: state.error };
-  const folder = state.roles.EDITABLES;
-  if (!folder.ok || !state.listings.has("EDITABLES"))
-    return { error: "Primero elegí la carpeta donde guardar el CSV." };
-  if (state.csvs.length)
-    return {
-      error: `«${folder.name}» ya tiene un CSV de producción. Elegilo en la lista.`,
-    };
-  if (!state.matrix)
-    return {
-      error:
-        "Primero elegí la matriz Excel: el CSV se arma a partir de sus pedidos.",
-    };
-  const matrix = await sources.matrix(state.matrix);
-  const built = buildProductionCsv(
-    matrix,
-    state.deployment
-      .filter((file) => file.version && imageMime(file))
-      .map((file) => ({
-        name: file.name,
-        width: file.imageMediaMetadata?.width,
-        height: file.imageMediaMetadata?.height,
-      })),
-  );
-  if (!built.orders)
-    return {
-      error: "No se encontraron pedidos en la pestaña PRODUCCION de la matriz.",
-    };
-  const bytes = Buffer.from(built.text, "utf8");
-  if (bytes.length > csvLimit)
-    return { error: "El CSV generado supera el tamaño admitido (2 MiB)." };
-  const base =
-    normalize(state.root.name).replaceAll(" ", "_").slice(0, 80) || "CAMPANA";
-  const summary = {
-    name: `${base}_QA_VISUAL.csv`,
-    orders: built.orders,
-    assigned: built.assigned,
-    unassigned: built.unassignedImages.length,
-  };
-  try {
-    const file = await createDriveFile(
-      folder.id,
-      summary.name,
-      "text/csv",
-      bytes,
-    );
-    return { created: { ...summary, id: file.id } };
-  } catch (error) {
-    if (!(error instanceof DriveRequestError)) throw error;
-    console.warn("QA Visual: Drive rechazó el CSV generado", error.message);
-    return {
-      error: csvWriteError(error, folder.name),
-      download: { ...summary, content: built.text },
-    };
-  }
 }
 
 /** Mapping check and CSV repair (§5.5): reading side. */
@@ -890,14 +799,26 @@ export function encodeCsv(text: string, encoding: CsvEncoding) {
   return bytes;
 }
 
-export const pieceImages = (files: DriveFile[]): MappingImage[] =>
-  files
-    .filter((file) => file.version && imageMime(file))
-    .map((file) => ({
+/**
+ * Unique images in DESPLIEGUE for the mapping panel: Drive allows two files with the same
+ * name, which would otherwise emit duplicate edits for the same CSV cell.
+ */
+export const pieceImages = (files: DriveFile[]): MappingImage[] => {
+  const seen = new Set<string>();
+  const unique: MappingImage[] = [];
+  for (const file of files) {
+    if (!file.version || !imageMime(file)) continue;
+    const key = pieceKey(file.name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({
       name: file.name,
       width: file.imageMediaMetadata?.width,
       height: file.imageMediaMetadata?.height,
-    }));
+    });
+  }
+  return unique;
+};
 
 type FolderState = Exclude<
   Awaited<ReturnType<typeof readFolderState>>,
@@ -975,7 +896,7 @@ export async function folderMapping(
       status: "error",
       error:
         error instanceof Error &&
-        /CSV|ID_PIEZA|Plantilla|PRODUCCION/.test(error.message)
+        /CSV|ID_PIEZA|Plantilla|PRODUCCION|XML de matriz/.test(error.message)
           ? error.message
           : "No se pudo leer el CSV o la matriz para revisar el mapeo.",
     };

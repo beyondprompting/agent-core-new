@@ -185,6 +185,19 @@ export const gallery = query({
             .query("qaVisualThreads")
             .withIndex("by_item", (q) => q.eq("deliveryItemId", item._id))
             .take(200);
+          const visibleThreadFlags = await Promise.all(
+            threads
+              .filter((t) => t.audience === "client")
+              .map(async (t) => {
+                const comments = await ctx.db
+                  .query("qaVisualComments")
+                  .withIndex("by_thread", (q) => q.eq("threadId", t._id))
+                  .take(50);
+                return comments.some(
+                  (c) => c.visibility === "client" && !c.event && !c.deletedAt,
+                );
+              }),
+          );
           return {
             id: item._id,
             title: item.brief.title,
@@ -195,7 +208,7 @@ export const gallery = query({
               item.clientVersion > 1 &&
               (item.clientState === "sent" || item.clientState === "viewed"),
             image: item.image ?? null,
-            comments: threads.filter((t) => t.audience === "client").length,
+            comments: visibleThreadFlags.filter(Boolean).length,
             publishedAt: item.publishedAt,
           };
         }),
@@ -214,7 +227,7 @@ async function clientThreads(
     .query("qaVisualThreads")
     .withIndex("by_item", (q) => q.eq("deliveryItemId", item._id))
     .take(200);
-  return Promise.all(
+  const resolved = await Promise.all(
     threads
       .filter((t) => t.audience === "client")
       .map(async (thread) => {
@@ -246,6 +259,7 @@ async function clientThreads(
         };
       }),
   );
+  return resolved.filter((thread) => thread.comments.length > 0);
 }
 
 export const piece = query({
@@ -450,6 +464,10 @@ export const createComment = mutation({
         : {}),
     });
     if (claim) await attachAudio(ctx, claim.uploadId, commentId);
+    await ctx.db.patch(version._id, {
+      openThreads: (version.openThreads ?? 0) + 1,
+      threadCount: (version.threadCount ?? 0) + 1,
+    });
     await requestChangesFromComment(ctx, access.item, access.user);
     return threadId;
   },
@@ -490,11 +508,19 @@ export const reply = mutation({
         : {}),
     });
     if (claim) await attachAudio(ctx, claim.uploadId, commentId);
+    const reopened = thread.status !== "open";
     await ctx.db.patch(thread._id, {
       commentCount: thread.commentCount + 1,
       lastActivityAt: Date.now(),
       status: "open",
     });
+    if (reopened) {
+      const version = await ctx.db.get(thread.pieceVersionId);
+      if (version)
+        await ctx.db.patch(version._id, {
+          openThreads: (version.openThreads ?? 0) + 1,
+        });
+    }
     if (access.item.status === "active")
       await requestChangesFromComment(ctx, access.item, access.user);
     return null;
@@ -513,7 +539,28 @@ export const removeComment = mutation({
     requireClientWriter(access);
     if (comment.authorId !== access.user)
       throw new ConvexError("Solo podés borrar tus comentarios.");
-    if (!comment.deletedAt) await ctx.db.patch(comment._id, { body: "", deletedAt: Date.now() });
+    if (!comment.deletedAt) {
+      await ctx.db.patch(comment._id, { body: "", deletedAt: Date.now() });
+      const comments = await ctx.db
+        .query("qaVisualComments")
+        .withIndex("by_thread", (q) => q.eq("threadId", thread._id))
+        .take(200);
+      const remaining = comments.some(
+        (c) =>
+          c._id !== comment._id &&
+          c.visibility === "client" &&
+          !c.event &&
+          !c.deletedAt,
+      );
+      if (!remaining && thread.status === "open") {
+        await ctx.db.patch(thread._id, { status: "resolved" });
+        const version = await ctx.db.get(thread.pieceVersionId);
+        if (version)
+          await ctx.db.patch(version._id, {
+            openThreads: Math.max(0, (version.openThreads ?? 0) - 1),
+          });
+      }
+    }
     return null;
   },
 });

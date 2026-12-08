@@ -29,7 +29,7 @@ export async function parseClientMatrix(name: string, bytes: Buffer) {
     const entry = zip.file(path);
     if (!entry) throw new Error(`No se encontró ${path} en la matriz`);
     const text = await entry.async("string");
-    if (text.length > 1_000_000 || /<!DOCTYPE/i.test(text))
+    if (text.length > 10_000_000 || /<!DOCTYPE/i.test(text))
       throw new Error("XML de matriz inválido");
     return new DOMParser().parseFromString(text, "application/xml");
   };
@@ -61,10 +61,11 @@ export async function parseClientMatrix(name: string, bytes: Buffer) {
     : [];
   const isDate = (style: number) => {
     const id = styleFormats[style];
-    return (
-      (id >= 14 && id <= 22) ||
-      /[dy]/i.test((customFormats.get(id) ?? "").replace(/"[^"]*"|\\./g, ""))
-    );
+    // Strip quoted literals, escaped chars, and bracket tokens ([Red], [Cyan], [$USD-409])
+    // so currency/color codes containing 'd' or 'y' are never mistaken for date formats.
+    const fmt = (customFormats.get(id) ?? "")
+      .replace(/"[^"]*"|\\.|\[[^\]]*\]/g, "");
+    return (id >= 14 && id <= 22) || /[dy]/i.test(fmt);
   };
   const excelDate = (serial: number) => {
     const date = new Date(

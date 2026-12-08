@@ -472,3 +472,29 @@ test("an order and a CSV row without an offer do not ask for product, price or d
       "notRequested",
     );
 });
+
+test("workbook does not treat bracket color or currency codes like [Red] or [$USD] as dates", async () => {
+  const zip = new JSZip();
+  zip.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="PRODUCCION" r:id="r1"/></sheets></workbook>',
+  );
+  zip.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>',
+  );
+  zip.file(
+    "xl/styles.xml",
+    '<styleSheet><numFmts count="2"><numFmt numFmtId="164" formatCode="[Red]#,##0.00"/><numFmt numFmtId="165" formatCode="[$USD-409]#,##0.00"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+  );
+  zip.file(
+    "xl/worksheets/sheet1.xml",
+    '<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>CAMPAÑA</t></is></c><c r="A6" s="1"><v>1080</v></c><c r="B6" s="2"><v>5.99</v></c></row></sheetData></worksheet>',
+  );
+  const result = await parseClientMatrix(
+    "precios.xlsx",
+    await zip.generateAsync({ type: "nodebuffer" }),
+  );
+  assert.equal(result.cells.find((c) => c.cell === "A6")?.text, "1080");
+  assert.equal(result.cells.find((c) => c.cell === "B6")?.text, "5.99");
+});

@@ -52,13 +52,37 @@ export async function queueSync(
   return requestImport(
     ctx,
     campaignId,
-    reprocess
+    reprocess && campaign.currentImportId
       ? "reprocess"
       : campaign.currentImportId || campaign.currentSnapshotId
         ? "manual"
         : "register",
     requestedBy,
   );
+}
+
+/**
+ * Queues a sync immediately or records `pendingSync` if an import is already in flight, so
+ * consecutive CSV fixes / equivalences never get silently dropped.
+ */
+export async function queueOrDeferSync(
+  ctx: MutationCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+  reprocess = false,
+) {
+  const campaign = await ctx.db.get(campaignId);
+  if (!campaign || campaign.status !== "active") return;
+  const effectiveReprocess = reprocess && Boolean(campaign.currentImportId);
+  if (campaign.activeImportId || (await syncIsRunning(ctx, campaign.sync))) {
+    await ctx.db.patch(campaignId, {
+      pendingSync: {
+        reprocess:
+          (campaign.pendingSync?.reprocess ?? true) && effectiveReprocess,
+      },
+    });
+    return;
+  }
+  await queueSync(ctx, campaignId, effectiveReprocess);
 }
 
 export const refresh = mutation({

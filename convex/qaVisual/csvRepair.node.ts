@@ -32,7 +32,7 @@ import {
   reviewInputKey,
   type ReviewDeps,
 } from "./model/mappingReview";
-import { qaCsvFixer } from "./qaModels";
+import { qaCsvFixer, qaOpenAI } from "./qaModels";
 
 /** The prompt is JSON for the model, not a Convex value: here columns may be keys again. */
 const asObject = (values: ColumnValue[] = []) =>
@@ -211,64 +211,76 @@ export async function reviewMapping(
   };
 
   let output: z.infer<typeof reviewSchema> | undefined;
+  let usedModel: string | undefined;
   let notice: string | undefined;
   if (problems.length > 300)
     notice =
       "Hay demasiadas diferencias para revisarlas con IA. Revisá la nomenclatura del CSV y de las piezas.";
-  else
-    try {
-      const result = await generateText({
-        model: qaCsvFixer.model,
-        output: Output.object({ schema: reviewSchema }),
-        maxRetries: 1,
-        abortSignal: AbortSignal.timeout(120_000),
-        system: reviewPrompt,
-        prompt: JSON.stringify({
-          sinFila: rowProblems.map((p) => ({
-            archivo: p.piece,
-            ...(p.width && p.height
-              ? { medidas: `${p.width}x${p.height}` }
-              : {}),
-            ...(p.csvLines?.length ? { lineasConElMismoId: p.csvLines } : {}),
-            filasPosibles: (offered.get(p.piece) ?? []).map((row) => ({
-              csvLine: row.csvLine,
-              ...asObject(row.values),
+  else {
+    const prompt = JSON.stringify({
+      sinFila: rowProblems.map((p) => ({
+        archivo: p.piece,
+        ...(p.width && p.height ? { medidas: `${p.width}x${p.height}` } : {}),
+        ...(p.csvLines?.length ? { lineasConElMismoId: p.csvLines } : {}),
+        filasPosibles: (offered.get(p.piece) ?? []).map((row) => ({
+          csvLine: row.csvLine,
+          ...asObject(row.values),
+        })),
+      })),
+      // Only the identity, size and date of the candidate orders: read-only data.
+      ...Object.fromEntries(
+        (["matrix_missing", "matrix_ambiguous"] as const).map((status) => [
+          status === "matrix_missing" ? "sinPedido" : "variosPedidos",
+          orderProblems
+            .filter((p) => p.status === status)
+            .map((p) => ({
+              archivo: p.piece,
+              ...(p.width && p.height
+                ? { medidas: `${p.width}x${p.height}` }
+                : {}),
+              filaDelCsv: asObject(p.csv),
+              pedidos: (p.candidates ?? []).map((c) => ({
+                order: c.row,
+                ...asObject(c.values),
+                ...(c.width && c.height
+                  ? { medidas: `${c.width}x${c.height}` }
+                  : {}),
+                ...(c.date ? { FECHA: c.date } : {}),
+                ...(c.differences.length
+                  ? { difiereEn: c.differences.map((d) => d.column) }
+                  : {}),
+              })),
             })),
-          })),
-          // Only the identity, size and date of the candidate orders: read-only data.
-          ...Object.fromEntries(
-            (["matrix_missing", "matrix_ambiguous"] as const).map((status) => [
-              status === "matrix_missing" ? "sinPedido" : "variosPedidos",
-              orderProblems
-                .filter((p) => p.status === status)
-                .map((p) => ({
-                  archivo: p.piece,
-                  ...(p.width && p.height
-                    ? { medidas: `${p.width}x${p.height}` }
-                    : {}),
-                  filaDelCsv: asObject(p.csv),
-                  pedidos: (p.candidates ?? []).map((c) => ({
-                    order: c.row,
-                    ...asObject(c.values),
-                    ...(c.width && c.height
-                      ? { medidas: `${c.width}x${c.height}` }
-                      : {}),
-                    ...(c.date ? { FECHA: c.date } : {}),
-                    ...(c.differences.length
-                      ? { difiereEn: c.differences.map((d) => d.column) }
-                      : {}),
-                  })),
-                })),
-            ]),
-          ),
-        }),
-      });
-      output = result.output;
-    } catch (error) {
-      console.warn("QA Visual: Gemini no pudo revisar el mapeo", error);
+        ]),
+      ),
+    });
+    for (const cfg of [qaCsvFixer, qaOpenAI]) {
+      try {
+        const result = await generateText({
+          model: cfg.model,
+          ...(cfg.providerOptions
+            ? { providerOptions: cfg.providerOptions }
+            : {}),
+          output: Output.object({ schema: reviewSchema }),
+          maxRetries: 1,
+          abortSignal: AbortSignal.timeout(120_000),
+          system: reviewPrompt,
+          prompt,
+        });
+        output = result.output;
+        usedModel = cfg.modelId;
+        break;
+      } catch (error) {
+        console.warn(
+          `QA Visual: ${cfg.provider} (${cfg.modelId}) no pudo revisar el mapeo`,
+          error,
+        );
+      }
+    }
+    if (!output)
       notice =
         "La IA no pudo revisar las diferencias. Podés resolverlas a mano en la tabla o intentar de nuevo.";
-    }
+  }
 
   const suggestions: MappingSuggestion[] = [];
   const usedLines = new Set<number>();
@@ -295,16 +307,32 @@ export async function reviewMapping(
       suggestion.rejected =
         "La IA propuso una fila que no está libre en el CSV. Elegí la fila a mano.";
     else if (row) {
-      const edit: CsvEdit = {
-        csvLine: row.csvLine,
-        column: "ID_PIEZA",
-        from: row.id,
-        to: stem(problem.piece),
-        piece: problem.piece,
-        reason: suggestion.explanation,
-        origin: "ai",
-      };
-      const verified = verify([edit]);
+      const edits: CsvEdit[] =
+        problem.status === "csv_duplicate" &&
+        problem.csvLines?.includes(row.csvLine)
+          ? problem.csvLines
+              .filter((line) => line !== row.csvLine)
+              .map((line) => ({
+                csvLine: line,
+                column: "ID_PIEZA" as const,
+                from: free.get(line)?.id ?? row.id,
+                to: "",
+                piece: problem.piece,
+                reason: suggestion.explanation,
+                origin: "ai" as const,
+              }))
+          : [
+              {
+                csvLine: row.csvLine,
+                column: "ID_PIEZA" as const,
+                from: row.id,
+                to: stem(problem.piece),
+                piece: problem.piece,
+                reason: suggestion.explanation,
+                origin: "ai" as const,
+              },
+            ];
+      const verified = verify(edits);
       if (!verified.ok) suggestion.rejected = verified.errors[0];
       else if (verified.warnings.length)
         // A size that does not match is not a safe proposal of the model.
@@ -312,7 +340,7 @@ export async function reviewMapping(
       else {
         usedLines.add(row.csvLine);
         suggestion.csvLine = row.csvLine;
-        suggestion.edits = [edit];
+        suggestion.edits = edits;
       }
     }
     suggestions.push(suggestion);
@@ -374,7 +402,7 @@ export async function reviewMapping(
   return {
     csv,
     suggestions,
-    ...(output ? { model: qaCsvFixer.modelId } : {}),
+    ...(usedModel ? { model: usedModel } : {}),
   };
 }
 
@@ -403,9 +431,13 @@ export async function checkCsvFix(
     overrides: context.overrides,
     excluded: context.excluded,
   });
-  return verified.ok
-    ? { warnings: verified.warnings, next: verified.next }
-    : { errors: verified.errors.slice(0, 20) };
+  if (!verified.ok) return { errors: verified.errors.slice(0, 20) };
+  try {
+    encodeCsv(verified.text, loaded.sources.encoding);
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+  return { warnings: verified.warnings, next: verified.next };
 }
 
 /** Verifies equivalences against the current files before they are saved. */

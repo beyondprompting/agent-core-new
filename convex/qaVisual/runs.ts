@@ -810,6 +810,45 @@ export const dashboard = query({
           currentInputs.get(row.pieceId ?? row.input.name) ?? "",
         ),
     );
+    const activeReviews = reviews.filter(
+      (row): row is NonNullable<typeof row> => Boolean(row),
+    );
+    const campaignAi = {
+      validated: activeReviews.filter(
+        (row) =>
+          row.status === "completed" &&
+          "verdict" in row &&
+          row.verdict === "validated",
+      ).length,
+      findings: activeReviews.filter(
+        (row) =>
+          row.status === "completed" &&
+          "verdict" in row &&
+          row.verdict === "findings",
+      ).length,
+      partial: activeReviews.filter(
+        (row) =>
+          row.status === "completed" &&
+          "verdict" in row &&
+          row.verdict === "partial",
+      ).length,
+      failed: activeReviews.filter((row) => row.status === "failed").length,
+    };
+    const failedFromReviews = activeReviews.filter(
+      (row) => row.status === "failed",
+    );
+    const failedPieceIds = snapshotPieces.length
+      ? failedFromReviews.flatMap((row) =>
+          "pieceId" in row && row.pieceId ? [row.pieceId] : [],
+        )
+      : batch
+          .filter((row) => row.status === "failed")
+          .flatMap((row) => (row.pieceId ? [row.pieceId] : []));
+    const failedNames = snapshotPieces.length
+      ? failedFromReviews.map((row) => row.name)
+      : batch
+          .filter((row) => row.status === "failed")
+          .map((row) => row.input.name);
     return {
       active: Boolean(preparing || running),
       cancelling: Boolean((preparing ?? running)?.cancelledAt),
@@ -827,17 +866,14 @@ export const dashboard = query({
         .length,
       partial: currentCompleted.filter((row) => row.verdict === "partial")
         .length,
+      campaignAi,
       stale:
         batch.filter((row) => row.status === "completed").length -
         currentCompleted.length,
       completed: batch.filter((row) => row.status === "completed").length,
       failed: batch.filter((row) => row.status === "failed").length,
-      failedPieceIds: batch
-        .filter((row) => row.status === "failed")
-        .flatMap((row) => (row.pieceId ? [row.pieceId] : [])),
-      failedNames: batch
-        .filter((row) => row.status === "failed")
-        .map((row) => row.input.name),
+      failedPieceIds,
+      failedNames,
       reviews,
     };
   },

@@ -151,7 +151,6 @@ import type * as qaVisual_model_mappingStatus from "../qaVisual/model/mappingSta
 import type * as qaVisual_model_normalize from "../qaVisual/model/normalize.js";
 import type * as qaVisual_model_offers from "../qaVisual/model/offers.js";
 import type * as qaVisual_model_productionCsv from "../qaVisual/model/productionCsv.js";
-import type * as qaVisual_model_productionCsvBuilder from "../qaVisual/model/productionCsvBuilder.js";
 import type * as qaVisual_model_prompt from "../qaVisual/model/prompt.js";
 import type * as qaVisual_model_requirements from "../qaVisual/model/requirements.js";
 import type * as qaVisual_model_retryPolicy from "../qaVisual/model/retryPolicy.js";
@@ -352,7 +351,6 @@ declare const fullApi: ApiFromModules<{
   "qaVisual/model/normalize": typeof qaVisual_model_normalize;
   "qaVisual/model/offers": typeof qaVisual_model_offers;
   "qaVisual/model/productionCsv": typeof qaVisual_model_productionCsv;
-  "qaVisual/model/productionCsvBuilder": typeof qaVisual_model_productionCsvBuilder;
   "qaVisual/model/prompt": typeof qaVisual_model_prompt;
   "qaVisual/model/requirements": typeof qaVisual_model_requirements;
   "qaVisual/model/retryPolicy": typeof qaVisual_model_retryPolicy;

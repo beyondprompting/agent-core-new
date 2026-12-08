@@ -48,18 +48,36 @@ export function BulkApproveDialog({
     setBusy(true);
     setError("");
     try {
-      const result = await approveMany({
-        campaignId: campaignId as Id<"qaVisualCampaigns">,
-        pieceVersionIds: chosen.map((i) => i.pieceVersionId as Id<"qaVisualPieceVersions">),
-        ...(needsNote ? { exception: { reason, note: note.trim() } } : {}),
-      });
-      const skippedIds = new Set(result.skipped.map((s) => s.pieceVersionId as string));
-      const approvedIds = chosen.map((i) => i.pieceVersionId).filter((id) => !skippedIds.has(id));
-      const message = `${result.approved} ${result.approved === 1 ? "pieza aprobada" : "piezas aprobadas"} por el equipo`;
-      if (result.skipped.length) {
+      let approved = 0;
+      const skippedRows: { pieceVersionId: string; reason: string }[] = [];
+      const BATCH_SIZE = 200;
+      for (let i = 0; i < chosen.length; i += BATCH_SIZE) {
+        const chunk = chosen.slice(i, i + BATCH_SIZE);
+        const result = await approveMany({
+          campaignId: campaignId as Id<"qaVisualCampaigns">,
+          pieceVersionIds: chunk.map(
+            (item) => item.pieceVersionId as Id<"qaVisualPieceVersions">,
+          ),
+          ...(needsNote ? { exception: { reason, note: note.trim() } } : {}),
+        });
+        approved += result.approved;
+        for (const row of result.skipped)
+          skippedRows.push({
+            pieceVersionId: row.pieceVersionId as string,
+            reason: row.reason,
+          });
+      }
+      const skippedIds = new Set(skippedRows.map((s) => s.pieceVersionId));
+      const approvedIds = chosen
+        .map((i) => i.pieceVersionId)
+        .filter((id) => !skippedIds.has(id));
+      const message = `${approved} ${approved === 1 ? "pieza aprobada" : "piezas aprobadas"} por el equipo`;
+      if (skippedRows.length) {
         setSkipped(
-          result.skipped.map((s) => ({
-            title: items.find((i) => i.pieceVersionId === s.pieceVersionId)?.title ?? "Pieza",
+          skippedRows.map((s) => ({
+            title:
+              items.find((i) => i.pieceVersionId === s.pieceVersionId)?.title ??
+              "Pieza",
             reason: s.reason,
           })),
         );

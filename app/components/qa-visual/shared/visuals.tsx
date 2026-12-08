@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ImageIcon } from "lucide-react";
+import { ImageIcon, RotateCcw } from "lucide-react";
 import type { Piece } from "@/app/lib/qa-visual/review-model";
 
 export function Avatar({
@@ -61,11 +61,15 @@ export function Artwork({
   eager = false,
   thumbnail = false,
   onDimensions,
+  onRetryImage,
+  retryingImage = false,
 }: {
   piece: Piece;
   eager?: boolean;
   thumbnail?: boolean;
   onDimensions?: (width: number, height: number) => void;
+  onRetryImage?: () => void;
+  retryingImage?: boolean;
 }) {
   const [failedImage, setFailedImage] = useState<string>();
   const src = thumbnail ? piece.thumbnail : piece.image;
@@ -88,7 +92,20 @@ export function Artwork({
           {thumbnail ? (
             <ImageIcon size={16} />
           ) : piece.imageError ? (
-            piece.imageError
+            <span className="artwork-unavailable-body">
+              <span>{piece.imageError}</span>
+              {onRetryImage && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={retryingImage}
+                  onClick={onRetryImage}
+                >
+                  <RotateCcw size={13} />
+                  {retryingImage ? "Reintentando…" : "Reintentar"}
+                </button>
+              )}
+            </span>
           ) : (
             "Preparando imagen…"
           )}

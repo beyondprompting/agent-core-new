@@ -4,7 +4,6 @@ import {
   Eye,
   Link2,
   MessageSquare,
-  Moon,
   ScanLine,
   Sparkles,
   Square,
@@ -97,10 +96,6 @@ export function ReviewDialogs({ session }: { session: ReviewSession }) {
                   <li>
                     <Sparkles size={16} />
                     Abre un hallazgo para consultar su evidencia.
-                  </li>
-                  <li>
-                    <Moon size={16} />
-                    Cambia entre tema claro y oscuro según tu preferencia.
                   </li>
                 </ul>
                 <div className="info-note">

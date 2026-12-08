@@ -2,11 +2,8 @@ import { useState } from "react";
 import {
   AlertCircle,
   Check,
-  Download,
-  FilePlus2,
   FolderOpen,
   Info,
-  LoaderCircle,
   X,
 } from "lucide-react";
 import type { FunctionReturnType } from "convex/server";
@@ -22,7 +19,6 @@ export type SourceSelection = {
   editablesFolderId?: string;
   deploymentFolderId?: string;
 };
-export type CsvDownload = { name: string; content: string };
 
 type Role = "RECURSOS" | "EDITABLES" | "DESPLIEGUE";
 const roles: Record<
@@ -58,18 +54,12 @@ export function FolderChecklist({
   inspection,
   selection,
   disabled,
-  creatingCsv,
-  csvDownload,
   onSelect,
-  onCreateCsv,
 }: {
   inspection: Extract<FolderInspection, { folder: unknown }>;
   selection: SourceSelection;
   disabled: boolean;
-  creatingCsv: boolean;
-  csvDownload?: CsvDownload;
   onSelect: (selection: SourceSelection) => void;
-  onCreateCsv: () => void;
 }) {
   const [changing, setChanging] = useState<Role[]>([]);
   const order = ["folder", "RECURSOS", "EDITABLES", "DESPLIEGUE", "ignored"];
@@ -82,17 +72,6 @@ export function FolderChecklist({
     // Files are chosen again inside the new folder.
     if (fileKey) delete next[fileKey];
     onSelect(next);
-  }
-
-  function download(file: CsvDownload) {
-    const url = URL.createObjectURL(
-      new Blob([file.content], { type: "text/csv;charset=utf-8" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = file.name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   return (
@@ -121,7 +100,6 @@ export function FolderChecklist({
             (!["ok", "info"].includes(check.status) ||
               Boolean(selection[roles[role].folderKey]) ||
               changing.includes(role));
-          const createCsv = role === "EDITABLES" && inspection.canCreateCsv;
           return (
             <li key={check.key} className="qc-check">
               <span className={`qc-check-icon ${check.status}`}>
@@ -130,13 +108,6 @@ export function FolderChecklist({
               <div className="qc-check-text">
                 <strong>{check.title}</strong>
                 {check.detail && <p>{check.detail}</p>}
-                {createCsv && inspection.csvFolder?.canWrite === false && (
-                  <p>
-                    Para guardarlo en «{inspection.csvFolder.name}», la cuenta
-                    de servicio necesita permiso de <b>Editor</b> en esa
-                    carpeta. Si no, podés descargarlo y subirlo vos.
-                  </p>
-                )}
               </div>
               {role && (
                 <div className="qc-check-controls">
@@ -199,41 +170,6 @@ export function FolderChecklist({
                         </select>
                       </label>
                     )}
-                  {(createCsv || (role === "EDITABLES" && csvDownload)) && (
-                    <div className="qc-check-actions">
-                      {createCsv && (
-                        <button
-                          type="button"
-                          className="qc-button secondary small"
-                          disabled={disabled}
-                          onClick={onCreateCsv}
-                        >
-                          {creatingCsv ? (
-                            <LoaderCircle
-                              size={14}
-                              className="qc-spin"
-                              aria-hidden
-                            />
-                          ) : (
-                            <FilePlus2 size={14} aria-hidden />
-                          )}
-                          {creatingCsv
-                            ? "Creando CSV…"
-                            : "Crear CSV desde la matriz"}
-                        </button>
-                      )}
-                      {csvDownload && (
-                        <button
-                          type="button"
-                          className="qc-button ghost small"
-                          onClick={() => download(csvDownload)}
-                        >
-                          <Download size={14} aria-hidden />
-                          Descargar CSV
-                        </button>
-                      )}
-                    </div>
-                  )}
                   {!showFolder && (
                     <button
                       type="button"

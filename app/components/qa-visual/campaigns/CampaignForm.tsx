@@ -23,7 +23,6 @@ import {
 } from "@/app/lib/qa-visual/campaign-model";
 import {
   FolderChecklist,
-  type CsvDownload,
   type FolderInspection,
   type SourceSelection,
 } from "./FolderChecklist";
@@ -60,12 +59,14 @@ const selectionKey = (url: string, selection: SourceSelection) =>
 export function CampaignForm({
   campaign,
   draft,
+  initialStep,
   onClose,
   onCreated,
 }: {
   campaign?: CampaignCardData;
   /** A registration that was not finished: it opens on the pieces. */
   draft?: CampaignDraft;
+  initialStep?: "sources" | "pieces";
   onClose: () => void;
   onCreated: (name: string) => void;
 }) {
@@ -82,7 +83,6 @@ export function CampaignForm({
   const chooseSources = useAction(
     api.qaVisual.campaignRegistration.chooseSources,
   );
-  const createCsv = useAction(api.qaVisual.campaignRegistration.createCsv);
   const account = useQuery(api.qaVisual.campaigns.serviceAccount, {});
   const [url, setUrl] = useState(campaign?.folderUrl ?? draft?.folderUrl ?? "");
   const [selection, setSelection] = useState<SourceSelection>(
@@ -96,9 +96,7 @@ export function CampaignForm({
   // The dialog keeps one size for every step; each step uses the whole body.
   const [step, setStep] = useState<Step>(
     campaign
-      ? campaign.mapping.locked
-        ? "pieces"
-        : "sources"
+      ? (initialStep ?? (campaign.mapping.locked ? "pieces" : "sources"))
       : draft
         ? "pieces"
         : "link",
@@ -109,10 +107,8 @@ export function CampaignForm({
   const [verified, setVerified] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState<
-    "inspect" | "draft" | "save" | "csv" | null
+    "inspect" | "draft" | "save" | null
   >(null);
-  const [csvNotice, setCsvNotice] = useState("");
-  const [csvDownload, setCsvDownload] = useState<CsvDownload>();
   const [mappingBusy, setMappingBusy] = useState(false);
   // The CSV was corrected or pieces were excluded: the campaign is already updating.
   const [updating, setUpdating] = useState(false);
@@ -205,43 +201,6 @@ export function CampaignForm({
     }
   }
 
-  async function generateCsv() {
-    if (submitting.current) return;
-    submitting.current = true;
-    setPending("csv");
-    setError("");
-    setCsvNotice("");
-    setCsvDownload(undefined);
-    try {
-      const result = await createCsv(
-        campaignId
-          ? { campaignId, ...selection }
-          : { folderUrl: url.trim(), ...selection },
-      );
-      const summary = result.created ?? result.download;
-      if (summary)
-        setCsvNotice(
-          `${result.created ? `Se creó «${summary.name}»` : "Se armó el CSV"} con ${summary.orders} ${summary.orders === 1 ? "pedido" : "pedidos"}. ` +
-            `${summary.assigned} ${summary.assigned === 1 ? "imagen quedó vinculada" : "imágenes quedaron vinculadas"} por su nombre` +
-            (summary.unassigned
-              ? `; ${summary.unassigned} sin vincular: renombralas con su ID_PIEZA o corregí el CSV en Drive.`
-              : "."),
-        );
-      if (result.download)
-        setCsvDownload({
-          name: result.download.name,
-          content: result.download.content,
-        });
-      if (result.error) setError(result.error);
-      if (result.inspection) adoptInspection(result.inspection);
-    } catch (cause) {
-      setError(campaignError(cause));
-    } finally {
-      submitting.current = false;
-      setPending(null);
-    }
-  }
-
   /** A check returned by an action: newer than any check still in flight. */
   function adoptInspection(next: FolderInspection) {
     requests.current++;
@@ -281,10 +240,6 @@ export function CampaignForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (campaign && updating) {
-      onClose();
-      return;
-    }
     if (step === "link") {
       await verify();
       return;
@@ -293,7 +248,16 @@ export function CampaignForm({
       await toPieces();
       return;
     }
-    if (submitting.current || !ready) return;
+    if (campaign && updating) {
+      onClose();
+      return;
+    }
+    if (
+      submitting.current ||
+      !ready ||
+      (inspection && "folder" in inspection && inspection.mapping?.status === "error")
+    )
+      return;
     submitting.current = true;
     setPending("save");
     setError("");
@@ -451,8 +415,8 @@ export function CampaignForm({
               ) : (
                 <>
                   Compartí la carpeta con la cuenta de servicio como{" "}
-                  <b>Lector</b> (o <b>Editor</b> si querés que QA Visual cree el
-                  CSV) y pegá su enlace.
+                  <b>Lector</b> (o <b>Editor</b> si querés corregir el CSV de
+                  producción desde QA Visual) y pegá su enlace.
                 </>
               )}
             </p>
@@ -523,8 +487,6 @@ export function CampaignForm({
                       setSelection({});
                       setVerified("");
                       setError("");
-                      setCsvNotice("");
-                      setCsvDownload(undefined);
                     }}
                     placeholder="https://drive.google.com/drive/folders/…"
                   />
@@ -552,10 +514,7 @@ export function CampaignForm({
                     </span>
                     <div>
                       <b>EDITABLES</b>
-                      <span>
-                        El CSV de producción, con cualquier nombre. Si no
-                        existe, QA Visual lo puede crear desde la matriz.
-                      </span>
+                      <span>El CSV de producción, con cualquier nombre.</span>
                     </div>
                   </li>
                   <li>
@@ -603,14 +562,11 @@ export function CampaignForm({
                       inspection={inspection}
                       selection={selection}
                       disabled={Boolean(pending)}
-                      creatingCsv={pending === "csv"}
-                      csvDownload={csvDownload}
                       onSelect={(chosen) => {
                         setSelection(chosen);
-                        setCsvDownload(undefined);
+                        setUpdating(false);
                         void verify(chosen);
                       }}
-                      onCreateCsv={() => void generateCsv()}
                     />
                     {inspection.mapping && (
                       <MappingSummary
@@ -627,12 +583,6 @@ export function CampaignForm({
                     <p>{inspection.error}</p>
                   </div>
                 ))}
-              {csvNotice && (
-                <div className="qc-callout info" role="status">
-                  <Info size={16} aria-hidden />
-                  <p>{csvNotice}</p>
-                </div>
-              )}
               {inspection && !ready && !pending && (
                 <div className="qc-callout info">
                   <Info size={16} aria-hidden />
@@ -658,6 +608,7 @@ export function CampaignForm({
                 disabled={Boolean(pending)}
                 loading={pending === "inspect" || checking}
                 onBusy={setMappingBusy}
+                onRefresh={() => void verify()}
                 onChanged={(next) => {
                   if (campaign) setUpdating(true);
                   if (next) adoptInspection(next);
@@ -728,9 +679,11 @@ export function CampaignForm({
               {unlinked.orders > 0 &&
                 ` · ${unlinked.orders} sin pedido en la matriz`}
               .{" "}
-              {campaign && !campaign.mapping.locked
-                ? "No se analizan hasta que las vincules o las excluyas."
-                : "Podés crear la campaña igual, pero no se analizan y el editor no se abre hasta que todas estén vinculadas o excluidas."}
+              {campaign?.mapping.locked
+                ? "El editor se abre cuando todas las piezas estén vinculadas o excluidas."
+                : campaign
+                  ? "No se analizan hasta que las vincules o las excluyas."
+                  : "Podés crear la campaña igual, pero no se analizan y el editor no se abre hasta que todas estén vinculadas o excluidas."}
             </p>
           </div>
         )}
@@ -781,29 +734,35 @@ export function CampaignForm({
                 mappingBusy ||
                 (checking && step === "pieces") ||
                 !url.trim() ||
-                (step !== "link" && !ready && !(campaign && updating))
+                (step === "sources" && !ready) ||
+                (step === "pieces" &&
+                  !(campaign && updating) &&
+                  (!ready ||
+                    (inspection &&
+                      "folder" in inspection &&
+                      inspection.mapping?.status === "error")))
               }
             >
               {pending && (
                 <LoaderCircle size={14} className="qc-spin" aria-hidden />
               )}
               {pending === "save"
-                ? "Creando…"
+                ? campaign
+                  ? "Guardando…"
+                  : "Creando…"
                 : pending === "draft"
                   ? "Guardando…"
-                  : pending === "csv"
-                    ? "Creando CSV…"
-                    : pending === "inspect"
-                      ? "Verificando…"
-                      : step === "link"
-                        ? "Verificar carpeta"
-                        : step === "sources"
-                          ? "Siguiente: piezas"
-                          : campaign && updating
-                            ? "Listo"
-                            : campaign
-                              ? "Guardar e importar"
-                              : "Crear campaña"}
+                  : pending === "inspect"
+                    ? "Verificando…"
+                    : step === "link"
+                      ? "Verificar carpeta"
+                      : step === "sources"
+                        ? "Siguiente: piezas"
+                        : campaign && updating
+                          ? "Listo"
+                          : campaign
+                            ? "Guardar e importar"
+                            : "Crear campaña"}
               {!pending && step === "sources" && (
                 <ArrowRight size={14} aria-hidden />
               )}

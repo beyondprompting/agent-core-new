@@ -196,3 +196,17 @@ export function resolveSpellingControl(
     throw new Error("invalid_controls");
   return result(control.outcome, control.observed);
 }
+
+function normalizeImageFormat(value: string) {
+  const clean = value.trim().replace(/^\.+/, "").toUpperCase();
+  return clean === "JPG" ? "JPEG" : clean;
+}
+
+export function matchesExpectedFormat(expected: string, observed: string) {
+  const actual = normalizeImageFormat(observed);
+  if (!actual) return false;
+  return expected
+    .split(/\s*(?:\/|,|\bo\b|\by\b|\bor\b|\band\b)\s*/i)
+    .map(normalizeImageFormat)
+    .some((format) => format === actual);
+}
