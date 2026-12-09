@@ -76,23 +76,23 @@ export function CampaignsPage() {
           role="group"
           aria-label="Estado de las campañas"
         >
-          {(["active", "archived", "trashed"] as const).map((value) => (
-            <button
-              key={value}
-              aria-pressed={tab === value}
-              onClick={() => setTab(value)}
-            >
-              {value === "active"
-                ? "Activas"
-                : value === "archived"
-                  ? "Archivadas"
-                  : "Papelera"}{" "}
-              ·{" "}
-              {counts
-                ? `${counts[value].value}${counts[value].more ? "+" : ""}`
-                : "…"}
-            </button>
-          ))}
+          {(["active", "archived", "trashed"] as const).map((value) => {
+            const count = counts?.[value];
+            return (
+              <button
+                key={value}
+                aria-pressed={tab === value}
+                onClick={() => setTab(value)}
+              >
+                {value === "active"
+                  ? "Activas"
+                  : value === "archived"
+                    ? "Archivadas"
+                    : "Papelera"}{" "}
+                · {count ? `${count.value}${count.more ? "+" : ""}` : "…"}
+              </button>
+            );
+          })}
         </div>
         {tab === "trashed" && (
           <div className="qc-trash-banner" role="note">
