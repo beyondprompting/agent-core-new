@@ -13,6 +13,7 @@ import { requireCampaign, requireQaAdmin } from "./access";
 import { isCurrentReview } from "./model/verdict";
 import { pieceClientStatus } from "./clientReview";
 import { clearCampaignReviews } from "./mappingReviews";
+import { beginCampaignPurge } from "./campaignLifecycle";
 import { deleteFolderChecks } from "./folderChecks";
 import { deleteCampaignSources } from "./sourceFiles";
 import { mappingLocked } from "./model/mappingStatus";
@@ -24,7 +25,11 @@ const sourceSelection = v.object({
   editablesFolderId: v.optional(v.string()),
   deploymentFolderId: v.optional(v.string()),
 });
-const campaignStatus = v.union(v.literal("active"), v.literal("archived"));
+const campaignStatus = v.union(
+  v.literal("active"),
+  v.literal("archived"),
+  v.literal("trashed"),
+);
 
 /** Lightweight, paginated cards. Piece totals have independent subscriptions. */
 export const list = query({
@@ -73,6 +78,8 @@ export const list = query({
             status: campaign.status,
             createdAt: campaign._creationTime,
             lastSyncedAt: campaign.lastSyncedAt,
+            trashedAt: campaign.trashedAt,
+            previousStatus: campaign.previousStatus,
             imported: Boolean(currentId),
             syncing,
             syncError,
@@ -112,14 +119,18 @@ export const counts = query({
   args: {},
   handler: async (ctx) => {
     await requireQaAdmin(ctx);
-    const count = async (status: "active" | "archived") => {
+    const count = async (status: "active" | "archived" | "trashed") => {
       const rows = await ctx.db
         .query("qaVisualCampaigns")
         .withIndex("by_status", (q) => q.eq("status", status))
         .take(1001);
       return { value: Math.min(rows.length, 1000), more: rows.length > 1000 };
     };
-    return { active: await count("active"), archived: await count("archived") };
+    return {
+      active: await count("active"),
+      archived: await count("archived"),
+      trashed: await count("trashed"),
+    };
   },
 });
 
@@ -248,8 +259,9 @@ export const saveDraft = internalMutation({
     driveFolderId: v.string(),
     reviewKey: v.string(),
     sourceSelection: v.optional(sourceSelection),
+    replaceTrashed: v.optional(v.boolean()),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, { replaceTrashed, ...args }) => {
     const createdBy = await requireQaAdmin(ctx);
     const existing = await ctx.db
       .query("qaVisualCampaigns")
@@ -264,16 +276,33 @@ export const saveDraft = internalMutation({
       });
       return { status: "draft" as const, campaignId: existing._id };
     }
-    if (existing)
+    if (existing?.status === "trashed" && replaceTrashed) {
+      await beginCampaignPurge(ctx, existing._id);
+    } else if (existing) {
       return {
         status:
           existing.status === "active"
             ? ("existing" as const)
-            : ("archived" as const),
+            : existing.status === "trashed"
+              ? ("trashed" as const)
+              : ("archived" as const),
         campaignId: existing._id,
+        name: existing.name,
+        trashedAt: existing.trashedAt,
       };
+    }
+    // Ensure reviewKey is unique even if a previous campaign for this folder is still purging.
+    let reviewKey = args.reviewKey;
+    const keyConflict = await ctx.db
+      .query("qaVisualCampaigns")
+      .withIndex("by_review_key", (q) => q.eq("reviewKey", reviewKey))
+      .first();
+    if (keyConflict) {
+      reviewKey = `${args.reviewKey}:${Date.now()}`;
+    }
     const campaignId = await ctx.db.insert("qaVisualCampaigns", {
       ...args,
+      reviewKey,
       status: "draft",
       createdBy,
     });

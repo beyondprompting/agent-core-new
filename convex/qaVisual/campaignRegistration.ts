@@ -98,13 +98,26 @@ async function rememberCheck(
  * draft of the same folder), so what is decided about the pieces is saved as it happens.
  */
 export const startDraft = action({
-  args: { folderUrl: v.string(), ...selection },
+  args: {
+    folderUrl: v.string(),
+    replaceTrashed: v.optional(v.boolean()),
+    ...selection,
+  },
   handler: async (
     ctx,
-    { folderUrl: url, ...chosen },
+    { folderUrl: url, replaceTrashed, ...chosen },
   ): Promise<
     | { campaignId: Id<"qaVisualCampaigns">; inspection: FolderInspection }
-    | { error: string; inspection?: FolderInspection }
+    | {
+        error: string;
+        inspection?: FolderInspection;
+        conflict?: {
+          status: "archived" | "trashed";
+          campaignId: Id<"qaVisualCampaigns">;
+          name: string;
+          trashedAt?: number;
+        };
+      }
   > => {
     await ctx.runQuery(internal.qaVisual.access.viewerIsQaAdmin, {});
     // What is read now is kept for the draft once it exists.
@@ -132,12 +145,32 @@ export const startDraft = action({
           driveFolderId: preview.folder.id,
           reviewKey: driveReviewKey(preview.folder.id),
           sourceSelection: preview.selection,
+          ...(replaceTrashed ? { replaceTrashed: true } : {}),
         },
       );
       if (result.status === "existing")
         return { error: "Esta carpeta ya está registrada." };
       if (result.status === "archived")
-        return { error: "Esta carpeta pertenece a una campaña archivada." };
+        return {
+          error:
+            "Esta carpeta pertenece a una campaña archivada. Para crear una nueva, primero tenés que eliminar la campaña archivada (o podés volver a activarla).",
+          conflict: {
+            status: "archived",
+            campaignId: result.campaignId,
+            name: result.name,
+          },
+        };
+      if (result.status === "trashed")
+        return {
+          error:
+            "Esta carpeta pertenece a una campaña que está en la papelera. Podés restaurarla o eliminarla definitivamente para crear una nueva.",
+          conflict: {
+            status: "trashed",
+            campaignId: result.campaignId,
+            name: result.name,
+            trashedAt: result.trashedAt,
+          },
+        };
       await sources.attach(result.campaignId);
       // A resumed draft may already have exclusions and equivalences.
       const links = await savedLinks(ctx, result.campaignId);

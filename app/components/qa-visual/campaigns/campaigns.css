@@ -2892,6 +2892,125 @@ html.dark .qa-campaigns ::selection {
 .qa-campaigns .qc-cellpanel-choices button.is-ai-proposal {
   border-color: rgba(129, 140, 248, 0.55);
 }
+.qa-campaigns .qc-card-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.qa-campaigns .qc-card-menu {
+  position: relative;
+}
+.qa-campaigns .qc-card-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--qc-muted);
+  cursor: pointer;
+}
+.qa-campaigns .qc-card-menu-trigger:hover,
+.qa-campaigns .qc-card-menu-trigger[aria-expanded="true"] {
+  background: var(--qc-surface-2, rgba(255, 255, 255, 0.06));
+  border-color: var(--qc-line);
+  color: var(--qc-text);
+}
+.qa-campaigns .qc-card-menu-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 205px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--qc-line);
+  background: var(--qc-surface, #161822);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.qa-campaigns .qc-card-menu-popover button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--qc-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.qa-campaigns .qc-card-menu-popover button:hover {
+  background: var(--qc-surface-2, rgba(255, 255, 255, 0.07));
+}
+.qa-campaigns .qc-card-menu-popover button.danger {
+  color: var(--qc-danger);
+}
+.qa-campaigns .qc-card-menu-popover button.danger:hover {
+  background: color-mix(in srgb, var(--qc-danger) 14%, transparent);
+}
+.qa-campaigns .qc-trash-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--qc-line);
+  background: color-mix(in srgb, var(--qc-warning) 8%, transparent);
+  color: var(--qc-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.qa-campaigns .qc-trash-banner > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--qc-warning);
+}
+.qa-campaigns .qc-trash-banner p {
+  margin: 0;
+}
+.qa-campaigns .qc-conflict-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--qc-warning) 40%, transparent);
+  background: color-mix(in srgb, var(--qc-warning) 10%, transparent);
+}
+.qa-campaigns .qc-conflict-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--qc-warning);
+  font-size: 13.5px;
+}
+.qa-campaigns .qc-conflict-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--qc-text);
+}
+.qa-campaigns .qc-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.qa-campaigns .qc-button.danger {
+  color: var(--qc-danger);
+  border-color: color-mix(in srgb, var(--qc-danger) 40%, transparent);
+}
+.qa-campaigns .qc-button.danger:hover {
+  background: color-mix(in srgb, var(--qc-danger) 12%, transparent);
+}
 .qa-campaigns .qc-choice-head {
   display: flex;
   align-items: center;

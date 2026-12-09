@@ -58,7 +58,7 @@ const reviewSchema = z.object({
     z.object({
       piece: z.string(),
       order: z.string().nullable(),
-      recommendedMode: z.enum(["same", "csv"]).nullable(),
+      recommendedMode: z.enum(["same", "csv"]).nullish(),
       explanation: z.string(),
     }),
   ),
@@ -82,7 +82,7 @@ Para cada pieza de "sinPedido" y "variosPedidos" respondé en "orders":
 
 Reglas de razonamiento:
 - Elegí solo entre las opciones que recibís. Usá cada fila libre como máximo una vez.
-- Usá el nombre del archivo ("archivo") y sus medidas ("medidas") como referencia fuerte para saber qué plataforma, canal, formato y producto representa realmente la pieza. No elijas un pedido de otra plataforma o canal que contradiga el nombre del archivo solo porque difiere en menos columnas.
+- Usá el nombre del archivo (archivo) y sus medidas (medidas) como referencia fuerte para saber qué plataforma, canal, formato y producto representa realmente la pieza. No elijas un pedido de otra plataforma o canal que contradiga el nombre del archivo solo porque difiere en menos columnas.
 - Si existen "equivalenciasActivas", tené en cuenta que una equivalencia global previa puede hacer que un dato mal cargado en el CSV coincida accidentalmente con un pedido de otra plataforma o canal. En ese caso, elegí el pedido coherente con el nombre del archivo y recomendá "csv" para corregir el campo mal cargado.
 - Cuándo recomendar "same" (equivalencia): únicamente cuando el valor del CSV y el de la matriz nombran el mismo concepto con distinta escritura, abreviación o convención de nombres, ambos tienen texto y son coherentes con el archivo.
 - Cuándo recomendar "csv" (editar el CSV): cuando falta un dato en el CSV o cuando el dato cargado en el CSV está equivocado (es un concepto distinto al que corresponde al archivo y al pedido de la matriz). Nunca recomiendes "same" entre conceptos distintos (por ejemplo, plataformas distintas, canales distintos o formatos de distinta naturaleza).

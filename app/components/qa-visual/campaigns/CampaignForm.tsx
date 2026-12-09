@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useAction, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
   AlertCircle,
+  ArchiveRestore,
   ArrowRight,
   Check,
   Copy,
@@ -13,7 +14,9 @@ import {
   Link2,
   LoaderCircle,
   RefreshCw,
+  RotateCcw,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
@@ -88,6 +91,10 @@ export function CampaignForm({
   const chooseSources = useAction(
     api.qaVisual.campaignRegistration.chooseSources,
   );
+  const restoreTrashed = useMutation(api.qaVisual.campaignLifecycle.restore);
+  const unarchiveCampaign = useMutation(
+    api.qaVisual.campaignLifecycle.unarchive,
+  );
   const account = useQuery(api.qaVisual.campaigns.serviceAccount, {});
   const [url, setUrl] = useState(campaign?.folderUrl ?? draft?.folderUrl ?? "");
   const [selection, setSelection] = useState<SourceSelection>(
@@ -111,6 +118,12 @@ export function CampaignForm({
   const [inspection, setInspection] = useState<FolderInspection | null>(null);
   const [verified, setVerified] = useState("");
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState<{
+    status: "archived" | "trashed";
+    campaignId: Id<"qaVisualCampaigns">;
+    name: string;
+    trashedAt?: number;
+  } | null>(null);
   const [pending, setPending] = useState<
     "inspect" | "draft" | "save" | null
   >(null);
@@ -219,7 +232,7 @@ export function CampaignForm({
    * Sources → pieces. A new campaign is saved as a draft here (or its draft gets the
    * current sources), so exclusions, equivalences and choices have where to be saved.
    */
-  async function toPieces() {
+  async function toPieces(replaceTrashed = false) {
     if (!ready || submitting.current) return;
     if (campaign) {
       setStep("pieces");
@@ -228,16 +241,46 @@ export function CampaignForm({
     submitting.current = true;
     setPending("draft");
     setError("");
+    setConflict(null);
     try {
-      const result = await startDraft({ folderUrl: url.trim(), ...selection });
+      const result = await startDraft({
+        folderUrl: url.trim(),
+        ...(replaceTrashed ? { replaceTrashed: true } : {}),
+        ...selection,
+      });
       if ("error" in result) {
-        setError(result.error);
+        if ("conflict" in result && result.conflict) {
+          setConflict(result.conflict);
+        } else {
+          setError(result.error);
+        }
         if (result.inspection) adoptInspection(result.inspection);
         return;
       }
       setDraftId(result.campaignId);
       adoptInspection(result.inspection);
       setStep("pieces");
+    } catch (cause) {
+      setError(campaignError(cause));
+    } finally {
+      submitting.current = false;
+      setPending(null);
+    }
+  }
+
+  async function resolveConflictByRestoring() {
+    if (!conflict || submitting.current) return;
+    submitting.current = true;
+    setPending("save");
+    setError("");
+    try {
+      if (conflict.status === "trashed") {
+        await restoreTrashed({ campaignId: conflict.campaignId });
+      } else {
+        await unarchiveCampaign({ campaignId: conflict.campaignId });
+      }
+      setConflict(null);
+      onCreated(conflict.name);
     } catch (cause) {
       setError(campaignError(cause));
     } finally {
@@ -703,6 +746,71 @@ export function CampaignForm({
                 </p>
               </div>
             )}
+
+          {conflict && (
+            <div className="qc-conflict-card" role="alert">
+              <div className="qc-conflict-head">
+                <AlertCircle size={16} aria-hidden />
+                <strong>
+                  {conflict.status === "trashed"
+                    ? `«${conflict.name}» ya existe en la papelera`
+                    : `«${conflict.name}» ya existe en Archivadas`}
+                </strong>
+              </div>
+              {conflict.status === "trashed" ? (
+                <>
+                  <p>
+                    Esta carpeta ya corresponde a una campaña en la papelera.
+                    Podés restaurarla para conservar sus análisis anteriores, o
+                    crear una campaña nueva — en ese caso, la que está en la
+                    papelera se <b>eliminará definitivamente</b> de inmediato
+                    (aunque no se hayan cumplido los 30 días) para no duplicar
+                    la campaña.
+                  </p>
+                  <div className="qc-conflict-actions">
+                    <button
+                      type="button"
+                      className="qc-button primary small"
+                      disabled={Boolean(pending)}
+                      onClick={() => void resolveConflictByRestoring()}
+                    >
+                      <RotateCcw size={14} aria-hidden />
+                      Restaurar de la papelera
+                    </button>
+                    <button
+                      type="button"
+                      className="qc-button secondary small danger"
+                      disabled={Boolean(pending)}
+                      onClick={() => void toPieces(true)}
+                    >
+                      <Trash2 size={14} aria-hidden />
+                      Eliminar la de papelera y crear nueva
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p>
+                    Esta carpeta pertenece a una campaña archivada. Para crear
+                    una campaña nueva de cero, primero tenés que eliminar la
+                    archivada desde la pestaña <b>Archivadas</b>. También podés
+                    volver a activarla ahora.
+                  </p>
+                  <div className="qc-conflict-actions">
+                    <button
+                      type="button"
+                      className="qc-button primary small"
+                      disabled={Boolean(pending)}
+                      onClick={() => void resolveConflictByRestoring()}
+                    >
+                      <ArchiveRestore size={14} aria-hidden />
+                      Volver a activar campaña
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           {error && (
             <p className="qc-error" role="alert">

@@ -282,6 +282,8 @@ const modules = {
     import("../convex/qaVisual/mappingChoices"),
   "../convex/qaVisual/folderChecks.ts": () =>
     import("../convex/qaVisual/folderChecks"),
+  "../convex/qaVisual/campaignLifecycle.ts": () =>
+    import("../convex/qaVisual/campaignLifecycle"),
   "../convex/qaVisual/sourceFiles.ts": () =>
     import("../convex/qaVisual/sourceFiles"),
 };
@@ -367,6 +369,7 @@ test("campaign queries separate active and archived rows and reject unauthentica
   assert.deepEqual(await s.user.query(api.qaVisual.campaigns.counts, {}), {
     active: { value: 1, more: false },
     archived: { value: 1, more: false },
+    trashed: { value: 0, more: false },
   });
   await assert.rejects(
     s.user.mutation(api.qaVisual.campaignSnapshots.refresh, {
@@ -1128,4 +1131,104 @@ test("a campaign reads each content of its CSV once, and keeps the version it wr
     (await c.storage.get(rows[0].parsedId!))!.text(),
   );
   assert.ok("production" in JSON.parse(parsed));
+});
+
+test("campaign lifecycle supports archive, unarchive, 30-day trash, restore, replaceTrashed and full hard delete", async () => {
+  const s = await setup();
+
+  // Archive active campaign without deleting data.
+  await s.user.mutation(api.qaVisual.campaignLifecycle.archive, {
+    campaignId: s.campaignId,
+  });
+  assert.deepEqual(await s.user.query(api.qaVisual.campaigns.counts, {}), {
+    active: { value: 0, more: false },
+    archived: { value: 2, more: false },
+    trashed: { value: 0, more: false },
+  });
+
+  // Unarchive restores it to active.
+  await s.user.mutation(api.qaVisual.campaignLifecycle.unarchive, {
+    campaignId: s.campaignId,
+  });
+  assert.deepEqual(await s.user.query(api.qaVisual.campaigns.counts, {}), {
+    active: { value: 1, more: false },
+    archived: { value: 1, more: false },
+    trashed: { value: 0, more: false },
+  });
+
+  // Move to trash (soft delete) and verify duplicate folder detection reports "trashed".
+  await s.user.mutation(api.qaVisual.campaignLifecycle.trash, {
+    campaignId: s.campaignId,
+  });
+  assert.deepEqual(await s.user.query(api.qaVisual.campaigns.counts, {}), {
+    active: { value: 0, more: false },
+    archived: { value: 1, more: false },
+    trashed: { value: 1, more: false },
+  });
+  const conflict = await s.user.mutation(internal.qaVisual.campaigns.saveDraft, {
+    name: "Actual",
+    driveFolderId: "root",
+    reviewKey: "drive:root",
+  });
+  assert.equal(conflict.status, "trashed");
+
+  // Restore brings it back to active.
+  await s.user.mutation(api.qaVisual.campaignLifecycle.restore, {
+    campaignId: s.campaignId,
+  });
+  assert.deepEqual(await s.user.query(api.qaVisual.campaigns.counts, {}), {
+    active: { value: 1, more: false },
+    archived: { value: 1, more: false },
+    trashed: { value: 0, more: false },
+  });
+
+  // Seed related rows + storage blobs, trash it, age past 30 days, and verify purgeExpired + purgeBatch wipe everything.
+  const blobId = await s.t.run(async (c) => {
+    const storageId = await c.storage.store(new Blob(["img-bytes"]));
+    await c.db.insert("qaVisualImageCopies", {
+      campaign: "campaign",
+      driveId: "drv-1",
+      driveVersion: "1",
+      files: {
+        thumbnailId: storageId,
+        analysisId: storageId,
+        snapshot: { hash: "h", width: 100, height: 100, format: "png" },
+      },
+    });
+    return storageId;
+  });
+
+  await s.user.mutation(api.qaVisual.campaignLifecycle.trash, {
+    campaignId: s.campaignId,
+  });
+  // Backdate trashedAt by 31 days.
+  await s.t.run((c) =>
+    c.db.patch(s.campaignId, {
+      trashedAt: Date.now() - 31 * 24 * 60 * 60 * 1000,
+    }),
+  );
+
+  const expired = await s.t.mutation(
+    internal.qaVisual.campaignLifecycle.purgeExpired,
+    {},
+  );
+  assert.equal(expired.scheduled, 1);
+
+  // Drain purgeBatch until done.
+  for (let i = 0; i < 10; i++) {
+    const step = await s.t.mutation(
+      internal.qaVisual.campaignLifecycle.purgeBatch,
+      { campaignId: s.campaignId },
+    );
+    if (step.done) break;
+  }
+
+  const remaining = await s.t.run(async (c) => ({
+    campaign: await c.db.get(s.campaignId),
+    copies: await c.db.query("qaVisualImageCopies").collect(),
+    blob: await c.storage.get(blobId),
+  }));
+  assert.equal(remaining.campaign, null);
+  assert.equal(remaining.copies.length, 0);
+  assert.equal(remaining.blob, null);
 });

@@ -360,6 +360,13 @@ export const qaVisualTables = {
       v.literal("draft"),
       v.literal("active"),
       v.literal("archived"),
+      v.literal("trashed"),
+      v.literal("deleting"),
+    ),
+    trashedAt: v.optional(v.number()),
+    trashedBy: v.optional(v.id("users")),
+    previousStatus: v.optional(
+      v.union(v.literal("active"), v.literal("archived")),
     ),
     createdBy: v.id("users"),
     currentSnapshotId: v.optional(v.id("qaVisualCampaignSnapshots")),

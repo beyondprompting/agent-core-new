@@ -109,6 +109,7 @@ import type * as qaVisual_analysisPool from "../qaVisual/analysisPool.js";
 import type * as qaVisual_analyzeJob from "../qaVisual/analyzeJob.js";
 import type * as qaVisual_audio from "../qaVisual/audio.js";
 import type * as qaVisual_campaignAssistant from "../qaVisual/campaignAssistant.js";
+import type * as qaVisual_campaignLifecycle from "../qaVisual/campaignLifecycle.js";
 import type * as qaVisual_campaignRegistration from "../qaVisual/campaignRegistration.js";
 import type * as qaVisual_campaignSnapshots from "../qaVisual/campaignSnapshots.js";
 import type * as qaVisual_campaignSync from "../qaVisual/campaignSync.js";
@@ -312,6 +313,7 @@ declare const fullApi: ApiFromModules<{
   "qaVisual/analyzeJob": typeof qaVisual_analyzeJob;
   "qaVisual/audio": typeof qaVisual_audio;
   "qaVisual/campaignAssistant": typeof qaVisual_campaignAssistant;
+  "qaVisual/campaignLifecycle": typeof qaVisual_campaignLifecycle;
   "qaVisual/campaignRegistration": typeof qaVisual_campaignRegistration;
   "qaVisual/campaignSnapshots": typeof qaVisual_campaignSnapshots;
   "qaVisual/campaignSync": typeof qaVisual_campaignSync;

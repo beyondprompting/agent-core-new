@@ -37,5 +37,6 @@ crons.daily("reconcile analytics changes", { hourUTC: 5, minuteUTC: 10 }, intern
 
 crons.interval("recover qa visual imports", { minutes: 10 }, internal.qaVisual.imports.sweep, {});
 crons.interval("recover qa visual analysis", { minutes: 10 }, internal.qaVisual.runner.sweep, {});
+crons.daily("purge expired trashed qa visual campaigns", { hourUTC: 6, minuteUTC: 0 }, internal.qaVisual.campaignLifecycle.purgeExpired, {});
 
 export default crons;

@@ -5,9 +5,11 @@ import { usePaginatedQuery, useQuery } from "convex/react";
 import {
   Archive,
   FolderOpen,
+  Info,
   LoaderCircle,
   Plus,
   ScanLine,
+  Trash2,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { CampaignCardData } from "@/app/lib/qa-visual/campaign-model";
@@ -17,7 +19,7 @@ import { DraftList } from "./DraftList";
 import "./campaigns.css";
 
 export function CampaignsPage() {
-  const [tab, setTab] = useState<"active" | "archived">("active");
+  const [tab, setTab] = useState<"active" | "archived" | "trashed">("active");
   const {
     results: campaigns,
     status,
@@ -74,19 +76,35 @@ export function CampaignsPage() {
           role="group"
           aria-label="Estado de las campañas"
         >
-          {(["active", "archived"] as const).map((value) => (
+          {(["active", "archived", "trashed"] as const).map((value) => (
             <button
               key={value}
               aria-pressed={tab === value}
               onClick={() => setTab(value)}
             >
-              {value === "active" ? "Activas" : "Archivadas"} ·{" "}
+              {value === "active"
+                ? "Activas"
+                : value === "archived"
+                  ? "Archivadas"
+                  : "Papelera"}{" "}
+              ·{" "}
               {counts
                 ? `${counts[value].value}${counts[value].more ? "+" : ""}`
                 : "…"}
             </button>
           ))}
         </div>
+        {tab === "trashed" && (
+          <div className="qc-trash-banner" role="note">
+            <Info size={16} aria-hidden />
+            <p>
+              Las campañas en la papelera se guardan durante <b>30 días</b> y
+              luego se eliminan definitivamente junto con sus análisis e
+              imágenes en QA Visual (Google Drive no se modifica). Podés
+              restaurarlas antes de ese plazo.
+            </p>
+          </div>
+        )}
         {tab === "active" && drafts && drafts.length > 0 && (
           <DraftList
             drafts={drafts}
@@ -106,7 +124,11 @@ export function CampaignsPage() {
           <ul
             className="qc-cards"
             aria-label={
-              tab === "active" ? "Campañas activas" : "Campañas archivadas"
+              tab === "active"
+                ? "Campañas activas"
+                : tab === "archived"
+                  ? "Campañas archivadas"
+                  : "Campañas en la papelera"
             }
           >
             {campaigns.map((campaign) => (
@@ -116,6 +138,7 @@ export function CampaignsPage() {
                 onChooseSources={(chosen, step) =>
                   setDialog({ campaign: chosen, step })
                 }
+                onActionNotice={(msg) => setNotice(msg)}
               />
             ))}
           </ul>
@@ -124,19 +147,25 @@ export function CampaignsPage() {
             <span className="qc-folder-icon">
               {tab === "active" ? (
                 <FolderOpen size={22} aria-hidden />
-              ) : (
+              ) : tab === "archived" ? (
                 <Archive size={22} aria-hidden />
+              ) : (
+                <Trash2 size={22} aria-hidden />
               )}
             </span>
             <h2>
               {tab === "active"
                 ? "Todavía no hay campañas activas"
-                : "No hay campañas archivadas"}
+                : tab === "archived"
+                  ? "No hay campañas archivadas"
+                  : "La papelera está vacía"}
             </h2>
             <p>
               {tab === "active"
                 ? "Agregá una carpeta de Google Drive para empezar a revisar sus piezas."
-                : "Las campañas archivadas aparecerán acá."}
+                : tab === "archived"
+                  ? "Las campañas archivadas aparecerán acá."
+                  : "Las campañas que elimines se guardarán acá durante 30 días antes de borrarse definitivamente."}
             </p>
             {tab === "active" && (
               <button
