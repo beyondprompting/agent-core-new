@@ -2524,7 +2524,7 @@ export function MappingPanel({
       });
       title = `${plural(n, "pieza no coincide", "piezas no coinciden")} con la matriz`;
       detail =
-        "Su fila del CSV dice algo distinto que el pedido de la matriz. Se cambia el CSV o se aprueba que son lo mismo; la matriz del cliente no se modifica." +
+        "Su fila del CSV no coincide con el pedido de la matriz. Podés corregir el CSV o aprobar la equivalencia; la matriz no se modifica." +
         (later.length
           ? ` ${later.length === n ? "Se deciden" : `${later.length} se deciden`} cuando cada pieza tenga su fila: primero hay que resolver su nombre.`
           : "");
@@ -2708,9 +2708,8 @@ export function MappingPanel({
                     </span>
                   </div>
                   <p>
-                    Aparecen con el mismo nombre en más de una subcarpeta, pero
-                    las imágenes no son iguales entre sí. QA Visual toma la más
-                    reciente automáticamente.
+                    Tienen el mismo nombre en más de una subcarpeta, pero son
+                    imágenes distintas. Para el mapeo se toma la más reciente.
                   </p>
                   <ul className="qc-finding-lines">
                     {deploymentSummary.conflictingDuplicates
@@ -2761,21 +2760,14 @@ export function MappingPanel({
                     </span>
                   </div>
                   <p>
-                    {deploymentSummary.conflictingDuplicates.length > 0
-                      ? "Son piezas aparte de las repetidas con contenido distinto. "
-                      : ""}
-                    Están copiadas en más de una subcarpeta pero son exactamente
-                    la misma imagen (100 % iguales). QA Visual las unifica
-                    automáticamente para analizar cada pieza una sola vez.
+                    Están en más de una subcarpeta con el mismo nombre y la
+                    misma imagen. Se analizan una sola vez.
                   </p>
                   <details className="qc-finding-details">
                     <summary>
-                      Ver{" "}
-                      {plural(
-                        deploymentSummary.identicalDuplicates.length,
-                        "la pieza idéntica",
-                        "las piezas idénticas",
-                      )}
+                      {deploymentSummary.identicalDuplicates.length === 1
+                        ? "Ver la pieza"
+                        : `Ver las ${deploymentSummary.identicalDuplicates.length} piezas`}
                     </summary>
                     <ul className="qc-finding-lines">
                       {deploymentSummary.identicalDuplicates
@@ -2820,8 +2812,8 @@ export function MappingPanel({
                 </div>
                 <p>
                   {withoutRow
-                    ? "Suelen ser las filas de las piezas cuyo nombre está escrito distinto: se resuelven al corregirlos. Las que queden pueden ser una pieza que falta en la carpeta o una fila de más."
-                    : "Puede faltar una pieza en la carpeta de Drive o sobrar una fila en el CSV. No impide abrir el editor ni analizar las piezas."}
+                    ? "Pueden corresponder a piezas con el nombre distinto en Drive, o a filas de más en el CSV."
+                    : "Puede faltar la pieza en Drive o sobrar la fila en el CSV."}
                 </p>
               </div>
               <div className="qc-finding-actions">
