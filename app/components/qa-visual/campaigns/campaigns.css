@@ -2779,6 +2779,45 @@ html.dark .qa-campaigns .qc-segmented button[aria-checked="true"] {
   max-width: none;
   box-shadow: 0 14px 36px #0b0f1a59;
 }
+.qa-campaigns .qc-cellpanel-ai {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  background: rgba(99, 102, 241, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.qa-campaigns .qc-cellpanel-ai-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.qa-campaigns .qc-cellpanel-ai-why {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--qc-muted);
+}
+.qa-campaigns .qc-cellpanel-choices button.is-ai-proposal {
+  border-color: rgba(129, 140, 248, 0.55);
+}
+.qa-campaigns .qc-choice-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.qa-campaigns .qc-choice-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.18);
+  color: #a5b4fc;
+}
 
 .qa-campaigns .qc-stepper-bar {
   display: flex;

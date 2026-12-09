@@ -1610,6 +1610,14 @@ export function MappingPanel({
       );
     const choice = choices[piece] ?? {};
     const suggestion = suggestions.get(piece);
+    const aiProposed = Boolean(
+      suggestion &&
+        !suggestion.outdated &&
+        !suggestion.rejected &&
+        !suggestion.failed &&
+        suggestion.source === "ai" &&
+        suggestion.order === order.row,
+    );
     const mode = choice.order === order.row ? choice.mode : undefined;
     const scope = choice.scope ?? "campaign";
     const shared = sameDifference(order);
@@ -1623,6 +1631,18 @@ export function MappingPanel({
       problem,
       title,
       <>
+        {aiProposed && suggestion && (
+          <div className="qc-cellpanel-ai">
+            <span className="qc-cellpanel-ai-title">
+              <Sparkles size={13} aria-hidden />
+              Propuesta de la IA: cambiar «{difference.csvValue || "(vacío)"}»
+              por «{difference.matrixValue}» en el CSV
+            </span>
+            {suggestion.explanation && (
+              <p className="qc-cellpanel-ai-why">{suggestion.explanation}</p>
+            )}
+          </div>
+        )}
         <div className="qc-cellpanel-choices" role="radiogroup">
           <button
             type="button"
@@ -1644,6 +1664,7 @@ export function MappingPanel({
             type="button"
             role="radio"
             aria-checked={mode === "csv"}
+            className={aiProposed ? "is-ai-proposal" : undefined}
             disabled={busy}
             onClick={() =>
               choose(
@@ -1654,11 +1675,18 @@ export function MappingPanel({
               )
             }
           >
-            <b>Cambiar el CSV a «{difference.matrixValue}»</b>
+            <span className="qc-choice-head">
+              <b>Cambiar el CSV a «{difference.matrixValue}»</b>
+              {aiProposed && (
+                <span className="qc-choice-badge">Propuesta de la IA</span>
+              )}
+            </span>
             <small>
               {mode === "csv"
                 ? "Marcado: se escribe cuando apliques."
-                : "Se escribe cuando apliques."}
+                : aiProposed
+                  ? "Es la opción que se marca si tocás el casillero o «Marcar propuestas»."
+                  : "Se escribe cuando apliques."}
             </small>
           </button>
         </div>
@@ -2906,6 +2934,32 @@ export function MappingPanel({
             before={difference.csvValue}
             after={difference.matrixValue}
           />
+        </td>
+      );
+    const suggestion = suggestions.get(problem.piece);
+    const aiProposed = Boolean(
+      order &&
+        suggestion &&
+        !suggestion.outdated &&
+        !suggestion.rejected &&
+        !suggestion.failed &&
+        suggestion.source === "ai" &&
+        suggestion.order === order.row,
+    );
+    if (aiProposed && order)
+      return (
+        <td
+          key={column}
+          className="proposal"
+          {...cellProps(problem.piece, column)}
+        >
+          <CellChange
+            before={difference.csvValue}
+            after={difference.matrixValue}
+          />
+          <span className="qc-cell-why">
+            Propuesta de la IA · fila {order.row} de la matriz
+          </span>
         </td>
       );
     return (
