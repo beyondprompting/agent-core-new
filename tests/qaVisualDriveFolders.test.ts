@@ -7,8 +7,10 @@ import {
   inspectDriveFolder,
   listDriveCampaign,
 } from "../convex/qaVisual/driveSource.node";
+import sharp from "sharp";
 import { authorizeMedia } from "../convex/qaVisual/drive";
 import { buildAssistantSystemPrompt } from "../convex/qaVisual/campaignAssistant";
+import { uploadNewVersion } from "../convex/qaVisual/pieceVersionUpload";
 import { qaAssistant } from "../convex/qaVisual/qaModels";
 
 const cells = {
@@ -482,4 +484,114 @@ test("campaign assistant uses Gemini 3.8 Flash and keeps ID_PIEZA in its instruc
   assert.match(system, /ID_PIEZA/);
   assert.match(system, /<diagnostico_campana>/);
   assert.match(system, /AVENGERS/);
+});
+
+test("uploadNewVersion validates format/permissions, patches Drive revision, deletes temp blob and triggers sync", async (t) => {
+  await drive(t);
+  const pngBytes = await sharp({
+    create: {
+      width: 4,
+      height: 4,
+      channels: 4,
+      background: { r: 10, g: 20, b: 30, alpha: 1 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const jpegBytes = await sharp({
+    create: {
+      width: 4,
+      height: 4,
+      channels: 3,
+      background: { r: 10, g: 20, b: 30 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+
+  let driveMeta: DriveFile = {
+    id: "piece-drive-id",
+    name: "PIEZA_1.png",
+    mimeType: "image/png",
+    version: "3",
+    md5Checksum: "different-md5",
+    capabilities: { canEdit: true },
+  };
+  let patchCount = 0;
+  const origFetch = globalThis.fetch;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/files/piece-drive-id")) {
+        if (init?.method === "PATCH") {
+          patchCount++;
+          return Response.json({ ...driveMeta, version: "4" });
+        }
+        return Response.json(driveMeta);
+      }
+      return origFetch(input, init);
+    },
+  );
+
+  const deleted: string[] = [];
+  let syncTriggered = 0;
+  const makeCtx = (bytes: Buffer) => ({
+    runQuery: async () => ({
+      campaignId: "camp-1",
+      driveFileId: "piece-drive-id",
+      driveVersion: "3",
+      fileName: "PIEZA_1.png",
+    }),
+    runMutation: async () => {
+      syncTriggered++;
+    },
+    storage: {
+      get: async () => new Blob([new Uint8Array(bytes)]),
+      delete: async (id: string) => {
+        deleted.push(id);
+      },
+    },
+  });
+
+  const handler = (
+    uploadNewVersion as unknown as {
+      _handler(
+        ctx: unknown,
+        args: { pieceId: string; storageId: string },
+      ): Promise<{ ok: boolean; error?: string; driveVersion?: string }>;
+    }
+  )._handler;
+
+  // Wrong format (JPEG for a .png piece) is rejected and temp blob is cleaned up.
+  const wrongFmt = await handler(makeCtx(jpegBytes), {
+    pieceId: "p1",
+    storageId: "s-jpeg",
+  });
+  assert.equal(wrongFmt.ok, false);
+  assert.match(wrongFmt.error ?? "", /PNG/);
+  assert.ok(deleted.includes("s-jpeg"));
+
+  // Read-only Drive file is rejected with clear Editor message.
+  driveMeta = { ...driveMeta, capabilities: { canEdit: false } };
+  const readOnly = await handler(makeCtx(pngBytes), {
+    pieceId: "p1",
+    storageId: "s-ro",
+  });
+  assert.equal(readOnly.ok, false);
+  assert.match(readOnly.error ?? "", /Editor/);
+  assert.ok(deleted.includes("s-ro"));
+
+  // Valid PNG with Editor permission succeeds, patches Drive, deletes temp blob and triggers sync.
+  driveMeta = { ...driveMeta, capabilities: { canEdit: true } };
+  const ok = await handler(makeCtx(pngBytes), {
+    pieceId: "p1",
+    storageId: "s-ok",
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.driveVersion, "4");
+  assert.equal(patchCount, 1);
+  assert.equal(syncTriggered, 1);
+  assert.ok(deleted.includes("s-ok"));
 });

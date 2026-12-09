@@ -1,8 +1,88 @@
-import { Check, Layers, Upload } from "lucide-react";
+"use client";
+
+import { useRef, useState, type ChangeEvent } from "react";
+import { useAction, useMutation } from "convex/react";
+import { AlertCircle, Check, Layers, LoaderCircle, Upload } from "lucide-react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import type { ReviewSession } from "@/app/hooks/qa-visual/use-review-session";
 import { ClientAsks, VersionApprovals } from "./VersionTrail";
 
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
 export function PieceVersions({ session }: { session: ReviewSession }) {
+  const generateUploadUrl = useMutation(
+    api.qaVisual.pieceVersions.generateUploadUrl,
+  );
+  const uploadNewVersion = useAction(
+    api.qaVisual.pieceVersionUpload.uploadNewVersion,
+  );
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+
+  const nextVersion =
+    (session.detail?.versions.length ?? session.piece.versions) + 1;
+  const isPng = /\.png$/i.test(session.piece.filename);
+  const isJpeg = /\.jpe?g$/i.test(session.piece.filename);
+  const accept = isPng
+    ? "image/png,.png"
+    : isJpeg
+      ? "image/jpeg,.jpg,.jpeg"
+      : "image/png,image/jpeg,.png,.jpg,.jpeg";
+  const formatHint = isPng ? "PNG" : isJpeg ? "JPEG" : "PNG o JPEG";
+
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !session.piece.pieceId) return;
+
+    if (file.size <= 0) {
+      setError("El archivo seleccionado está vacío.");
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError("La imagen supera el tamaño máximo admitido (20 MB).");
+      return;
+    }
+
+    setUploading(true);
+    setError("");
+    try {
+      const postUrl = await generateUploadUrl({});
+      const uploadResponse = await fetch(postUrl, {
+        method: "POST",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        body: file,
+      });
+      if (!uploadResponse.ok) {
+        throw new Error("No se pudo transferir el archivo.");
+      }
+      const { storageId } = (await uploadResponse.json()) as {
+        storageId: Id<"_storage">;
+      };
+      const result = await uploadNewVersion({
+        pieceId: session.piece.pieceId,
+        storageId,
+      });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      session.setToast(
+        `Nueva versión subida a Drive. Aparecerá como versión ${nextVersion} en unos segundos.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo subir la nueva versión. Intentá de nuevo.",
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+
   return (
     <div className="versions-panel">
       <div className="requirements-title">
@@ -43,27 +123,72 @@ export function PieceVersions({ session }: { session: ReviewSession }) {
       )}
       <section
         className="version-howto"
-        aria-label="Cómo cargar una versión corregida"
+        aria-label="Cargar una versión corregida"
       >
         <h4>
           <Upload size={14} />
           Cargar una versión corregida
         </h4>
-        <ol>
-          <li>
-            En Drive (DESPLIEGUE), abrí el archivo y usá{" "}
-            <b>Administrar versiones → Subir versión nueva</b>.
-          </li>
-          <li>
-            Acá, tocá <b>Actualizar desde Drive</b>. Aparece como versión{" "}
-            {(session.detail?.versions.length ?? session.piece.versions) + 1},
-            sin análisis ni aprobación.
-          </li>
-          <li>
-            Analizala con <b>Volver a analizar esta versión</b> o con{" "}
-            <b>Analizar piezas</b>.
-          </li>
-        </ol>
+        <p className="version-upload-copy">
+          Subí el archivo {formatHint} corregido acá: se guarda como nueva
+          revisión en Google Drive (conservando la anterior) y aparece
+          automáticamente como <b>versión {nextVersion}</b>.
+        </p>
+        {session.piece.pieceId && (
+          <div className="version-upload-actions">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={accept}
+              className="sr-only"
+              onChange={(e) => void handleFileChange(e)}
+            />
+            <button
+              type="button"
+              className="button primary version-upload-button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {uploading ? (
+                <>
+                  <LoaderCircle size={14} className="state-progress-icon" />
+                  Subiendo a Drive…
+                </>
+              ) : (
+                <>
+                  <Upload size={14} />
+                  Subir versión {nextVersion}
+                </>
+              )}
+            </button>
+            <span className="version-upload-hint">
+              Formato {formatHint} · hasta 20 MB
+            </span>
+          </div>
+        )}
+        {error && (
+          <p className="version-upload-error" role="alert">
+            <AlertCircle size={14} />
+            <span>{error}</span>
+          </p>
+        )}
+        <details className="version-howto-manual">
+          <summary>O subila manualmente desde Google Drive</summary>
+          <ol>
+            <li>
+              En Drive, abrí el archivo y usá{" "}
+              <b>Administrar versiones → Subir versión nueva</b>.
+            </li>
+            <li>
+              Acá, tocá <b>Actualizar desde Drive</b>. Aparece como versión{" "}
+              {nextVersion}, sin análisis ni aprobación.
+            </li>
+            <li>
+              Analizala con <b>Volver a analizar esta versión</b> o con{" "}
+              <b>Analizar piezas</b>.
+            </li>
+          </ol>
+        </details>
       </section>
       <div className="info-note">
         <Layers size={16} />

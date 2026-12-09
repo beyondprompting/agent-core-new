@@ -159,6 +159,8 @@ import type * as qaVisual_model_similarity from "../qaVisual/model/similarity.js
 import type * as qaVisual_model_verdict from "../qaVisual/model/verdict.js";
 import type * as qaVisual_model_visibleDate from "../qaVisual/model/visibleDate.js";
 import type * as qaVisual_overrides from "../qaVisual/overrides.js";
+import type * as qaVisual_pieceVersionUpload from "../qaVisual/pieceVersionUpload.js";
+import type * as qaVisual_pieceVersions from "../qaVisual/pieceVersions.js";
 import type * as qaVisual_pieces from "../qaVisual/pieces.js";
 import type * as qaVisual_pipeline from "../qaVisual/pipeline.js";
 import type * as qaVisual_prepareImages from "../qaVisual/prepareImages.js";
@@ -360,6 +362,8 @@ declare const fullApi: ApiFromModules<{
   "qaVisual/model/verdict": typeof qaVisual_model_verdict;
   "qaVisual/model/visibleDate": typeof qaVisual_model_visibleDate;
   "qaVisual/overrides": typeof qaVisual_overrides;
+  "qaVisual/pieceVersionUpload": typeof qaVisual_pieceVersionUpload;
+  "qaVisual/pieceVersions": typeof qaVisual_pieceVersions;
   "qaVisual/pieces": typeof qaVisual_pieces;
   "qaVisual/pipeline": typeof qaVisual_pipeline;
   "qaVisual/prepareImages": typeof qaVisual_prepareImages;
