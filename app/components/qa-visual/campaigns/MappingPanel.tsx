@@ -1824,6 +1824,9 @@ export function MappingPanel({
                     onClick={() => {
                       choose(piece, { order: candidate.row });
                       setPicker({ piece: "", text: "", all: false });
+                      const nextColumn = candidate.differences[0]?.column;
+                      if (nextColumn) setOpen({ piece, cell: nextColumn });
+                      else done();
                     }}
                   >
                     Elegir
@@ -1869,7 +1872,13 @@ export function MappingPanel({
   function cellDetail(problem: Problem, cell: string) {
     if (cell === "id") return idPanel(problem);
     if (cell === "orders") return ordersPanel(problem);
-    return matrixPanel(problem, cell) ?? idPanel(problem);
+    const panel = matrixPanel(problem, cell);
+    if (panel) return panel;
+    const fallbackColumn = differencesOf(problem)?.[0]?.column;
+    if (fallbackColumn && fallbackColumn !== cell) {
+      return matrixPanel(problem, fallbackColumn);
+    }
+    return problem.status === "csv_missing" ? idPanel(problem) : null;
   }
 
   function changesDetail() {
