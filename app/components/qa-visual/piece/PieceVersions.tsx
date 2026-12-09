@@ -2,7 +2,14 @@
 
 import { useRef, useState, type ChangeEvent } from "react";
 import { useAction, useMutation } from "convex/react";
-import { AlertCircle, Check, Layers, LoaderCircle, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  Layers,
+  LoaderCircle,
+  RotateCcw,
+  Upload,
+} from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ReviewSession } from "@/app/hooks/qa-visual/use-review-session";
@@ -17,8 +24,12 @@ export function PieceVersions({ session }: { session: ReviewSession }) {
   const uploadNewVersion = useAction(
     api.qaVisual.pieceVersionUpload.uploadNewVersion,
   );
+  const restoreVersion = useAction(
+    api.qaVisual.pieceVersionUpload.restoreVersion,
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const nextVersion =
@@ -83,6 +94,40 @@ export function PieceVersions({ session }: { session: ReviewSession }) {
     }
   }
 
+  async function handleRestore(
+    versionId: Id<"qaVisualPieceVersions">,
+    versionNumber: number,
+    fileName: string,
+  ) {
+    const confirmed = window.confirm(
+      `¿Restaurar la Versión ${versionNumber} del archivo "${fileName}" en Google Drive?\n\nSe volverán a subir los bytes originales de la Versión ${versionNumber} como versión actual y se intentará eliminar la versión más reciente del historial de Drive.`,
+    );
+    if (!confirmed) return;
+
+    setRestoringId(versionId);
+    setError("");
+    try {
+      const result = await restoreVersion({ pieceVersionId: versionId });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      session.setToast(
+        result.deletedPreviousRevision
+          ? `Versión ${result.restoredNumber} restaurada en Drive y revisión anterior eliminada. Sincronizando…`
+          : `Versión ${result.restoredNumber} restaurada en Drive (la revisión anterior quedó como temporal). Sincronizando…`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo restaurar la versión en Google Drive. Intentá de nuevo.",
+      );
+    } finally {
+      setRestoringId(null);
+    }
+  }
+
   return (
     <div className="versions-panel">
       <div className="requirements-title">
@@ -100,23 +145,48 @@ export function PieceVersions({ session }: { session: ReviewSession }) {
         nueva: la anterior conserva su historia.
       </p>
       <ClientAsks asks={session.detail?.clientAsks ?? null} />
-      {(session.detail?.versions ?? []).map((v) => (
-        <button
-          className={`version-card ${session.version === v.number ? "active" : ""}`}
-          key={v.id}
-          onClick={() => session.changeVersion(v.number)}
-        >
-          <div>
-            <strong>Versión {v.number}</strong>
-            <span className="version-file" title={v.fileName}>
-              {v.fileName}
-            </span>
-            <small>{new Date(v.at).toLocaleString()}</small>
-            <VersionApprovals version={v} />
+      {(session.detail?.versions ?? []).map((v) => {
+        const isCurrent = session.detail?.currentVersionId === v.id;
+        const isRestoring = restoringId === v.id;
+        return (
+          <div className="version-card-group" key={v.id}>
+            <button
+              className={`version-card ${session.version === v.number ? "active" : ""}`}
+              onClick={() => session.changeVersion(v.number)}
+            >
+              <div>
+                <strong>Versión {v.number}</strong>
+                <span className="version-file" title={v.fileName}>
+                  {v.fileName}
+                </span>
+                <small>{new Date(v.at).toLocaleString()}</small>
+                <VersionApprovals version={v} />
+              </div>
+              {session.version === v.number && <Check size={14} />}
+            </button>
+            {session.detail?.currentVersionId && !isCurrent && (
+              <button
+                type="button"
+                className="button secondary version-restore-button"
+                disabled={uploading || restoringId !== null}
+                onClick={() => void handleRestore(v.id, v.number, v.fileName)}
+              >
+                {isRestoring ? (
+                  <>
+                    <LoaderCircle size={13} className="state-progress-icon" />
+                    Restaurando en Drive…
+                  </>
+                ) : (
+                  <>
+                    <RotateCcw size={13} />
+                    Restaurar versión {v.number} en Drive
+                  </>
+                )}
+              </button>
+            )}
           </div>
-          {session.version === v.number && <Check size={14} />}
-        </button>
-      ))}
+        );
+      })}
       {!session.detail && <p>Cargando versiones…</p>}
       {session.detail?.moreVersions && (
         <p>Se muestran las 200 versiones más recientes.</p>
@@ -146,7 +216,7 @@ export function PieceVersions({ session }: { session: ReviewSession }) {
             <button
               type="button"
               className="button primary version-upload-button"
-              disabled={uploading}
+              disabled={uploading || restoringId !== null}
               onClick={() => fileInputRef.current?.click()}
             >
               {uploading ? (

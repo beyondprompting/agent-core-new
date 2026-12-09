@@ -265,6 +265,92 @@ export async function updateDriveFileContent(
   return response.json();
 }
 
+export type DriveRevision = {
+  id: string;
+  mimeType?: string;
+  modifiedTime?: string;
+  size?: string;
+  md5Checksum?: string;
+  keepForever?: boolean;
+};
+
+const revisionFields =
+  "id,mimeType,modifiedTime,size,md5Checksum,keepForever";
+
+/** Lists revisions of a binary file in Drive (oldest to newest). */
+export async function listDriveFileRevisions(
+  fileId: string,
+): Promise<DriveRevision[]> {
+  const revisions: DriveRevision[] = [];
+  const params = new URLSearchParams({
+    fields: `nextPageToken,revisions(${revisionFields})`,
+    pageSize: "100",
+  });
+  do {
+    const response = await fetch(
+      `${driveUrl}/${encodeURIComponent(fileId)}/revisions?${params}`,
+      {
+        headers: { Authorization: `Bearer ${await scopedToken(writeScope)}` },
+        signal: AbortSignal.timeout(30_000),
+      },
+    );
+    await check(response);
+    const page: { revisions?: DriveRevision[]; nextPageToken?: string } =
+      await response.json();
+    if (page.revisions?.length) revisions.push(...page.revisions);
+    if (!page.nextPageToken) return revisions;
+    params.set("pageToken", page.nextPageToken);
+  } while (true);
+}
+
+/** Downloads the exact original bytes of a specific Drive revision and verifies its MD5. */
+export async function downloadDriveRevision(
+  fileId: string,
+  revisionId: string,
+  maxBytes: number,
+  expectedMd5?: string,
+): Promise<Buffer> {
+  const response = await fetch(
+    `${driveUrl}/${encodeURIComponent(fileId)}/revisions/${encodeURIComponent(revisionId)}?alt=media`,
+    {
+      headers: { Authorization: `Bearer ${await scopedToken(writeScope)}` },
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+  await check(response);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length <= 0 || bytes.length > maxBytes) {
+    throw new Error(
+      "La revisión de Drive supera el tamaño admitido o está vacía.",
+    );
+  }
+  if (
+    expectedMd5 &&
+    createHash("md5").update(bytes).digest("hex") !== expectedMd5
+  ) {
+    throw new Error(
+      "Los bytes descargados de la revisión no coinciden con la versión esperada.",
+    );
+  }
+  return bytes;
+}
+
+/** Permanently deletes a non-head revision of a binary file in Drive. */
+export async function deleteDriveRevision(
+  fileId: string,
+  revisionId: string,
+): Promise<void> {
+  const response = await fetch(
+    `${driveUrl}/${encodeURIComponent(fileId)}/revisions/${encodeURIComponent(revisionId)}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${await scopedToken(writeScope)}` },
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+  await check(response);
+}
+
 const isFolder = (file: DriveFile) =>
   file.mimeType === folderMime ||
   file.shortcutDetails?.targetMimeType === folderMime;

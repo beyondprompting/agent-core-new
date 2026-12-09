@@ -34,6 +34,44 @@ export const uploadTarget = internalQuery({
   },
 });
 
+/**
+ * Reads a non-current historical version and verifies it belongs to the exact same Drive file
+ * as the piece's current version, so restoring can never touch any other file.
+ */
+export const restoreTarget = internalQuery({
+  args: { pieceVersionId: v.id("qaVisualPieceVersions") },
+  handler: async (ctx, { pieceVersionId }) => {
+    await requireQaAdmin(ctx);
+    const targetVersion = await ctx.db.get(pieceVersionId);
+    if (!targetVersion || targetVersion.status === "staged") return null;
+    const piece = await ctx.db.get(targetVersion.pieceId);
+    if (!piece || piece.status === "staged" || !piece.currentVersionId) {
+      return null;
+    }
+    if (piece.currentVersionId === targetVersion._id) {
+      return { alreadyCurrent: true as const };
+    }
+    const currentVersion = await ctx.db.get(piece.currentVersionId);
+    if (!currentVersion || currentVersion.status === "staged") return null;
+    if (currentVersion.driveFileId !== targetVersion.driveFileId) {
+      return { differentDriveFile: true as const };
+    }
+    const campaign = await ctx.db.get(piece.campaignId);
+    if (!campaign || campaign.status !== "active") return null;
+    return {
+      alreadyCurrent: false as const,
+      differentDriveFile: false as const,
+      campaignId: campaign._id,
+      driveFileId: currentVersion.driveFileId,
+      fileName: currentVersion.fileName,
+      targetNumber: targetVersion.number,
+      targetContentHash: targetVersion.contentHash,
+      currentNumber: currentVersion.number,
+      currentContentHash: currentVersion.contentHash,
+    };
+  },
+});
+
 /** Triggers (or defers) a Drive sync right after a new piece revision is uploaded. */
 export const triggerSyncAfterUpload = internalMutation({
   args: { campaignId: v.id("qaVisualCampaigns") },

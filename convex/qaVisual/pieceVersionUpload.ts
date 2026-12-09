@@ -7,13 +7,25 @@ import { internal } from "../_generated/api";
 import { action } from "../_generated/server";
 import {
   DriveRequestError,
+  deleteDriveRevision,
+  downloadDriveRevision,
   getDriveFile,
   imageLimit,
+  listDriveFileRevisions,
   updateDriveFileContent,
 } from "./driveClient";
 
 export type PieceVersionUploadResult =
   | { ok: true; driveVersion?: string }
+  | { ok: false; error: string };
+
+export type PieceVersionRestoreResult =
+  | {
+      ok: true;
+      restoredNumber: number;
+      deletedPreviousRevision: boolean;
+      driveVersion?: string;
+    }
   | { ok: false; error: string };
 
 /**
@@ -166,6 +178,171 @@ export const uploadNewVersion = action({
       };
     } finally {
       await ctx.storage.delete(storageId).catch(() => {});
+    }
+  },
+});
+
+/**
+ * Restores a previous version of the EXACT same Drive file by downloading its original bytes
+ * from Google Drive's revision history (matched strictly by md5Checksum), re-uploading them as
+ * the current head revision, attempting to delete the replaced head revision, and queuing a sync.
+ */
+export const restoreVersion = action({
+  args: {
+    pieceVersionId: v.id("qaVisualPieceVersions"),
+  },
+  handler: async (
+    ctx,
+    { pieceVersionId },
+  ): Promise<PieceVersionRestoreResult> => {
+    try {
+      const target = await ctx.runQuery(
+        internal.qaVisual.pieceVersions.restoreTarget,
+        { pieceVersionId },
+      );
+      if (!target) {
+        return {
+          ok: false,
+          error: "La versión ya no está disponible en esta campaña.",
+        };
+      }
+      if ("alreadyCurrent" in target && target.alreadyCurrent) {
+        return {
+          ok: false,
+          error: "Esta versión ya es la versión actual de la pieza.",
+        };
+      }
+      if ("differentDriveFile" in target && target.differentDriveFile) {
+        return {
+          ok: false,
+          error:
+            "Esa versión pertenece a otro archivo de Drive y no se puede restaurar sobre este.",
+        };
+      }
+
+      const driveFile = await getDriveFile(target.driveFileId);
+      if (!driveFile || driveFile.trashed) {
+        return {
+          ok: false,
+          error:
+            "El archivo ya no está disponible en Google Drive. Actualizá desde Drive para revisar la carpeta.",
+        };
+      }
+      if (!driveFile.capabilities?.canEdit) {
+        return {
+          ok: false,
+          error:
+            "La cuenta de servicio solo tiene permiso de lectura sobre este archivo en Drive. Compartí la carpeta como Editor para restaurar versiones.",
+        };
+      }
+      if (
+        driveFile.md5Checksum &&
+        driveFile.md5Checksum === target.targetContentHash
+      ) {
+        await ctx.runMutation(
+          internal.qaVisual.pieceVersions.triggerSyncAfterUpload,
+          { campaignId: target.campaignId },
+        );
+        return {
+          ok: true,
+          restoredNumber: target.targetNumber,
+          deletedPreviousRevision: false,
+          driveVersion: driveFile.version,
+        };
+      }
+
+      const revisions = await listDriveFileRevisions(target.driveFileId);
+      // Match strictly by md5Checksum so we never restore the wrong revision.
+      const matchingRevision = [...revisions]
+        .reverse()
+        .find(
+          (rev) =>
+            rev.md5Checksum && rev.md5Checksum === target.targetContentHash,
+        );
+      if (!matchingRevision) {
+        return {
+          ok: false,
+          error:
+            "Google Drive ya no conserva los bytes originales de esta versión en su historial de revisiones.",
+        };
+      }
+
+      const currentHeadRevision = [...revisions]
+        .reverse()
+        .find(
+          (rev) =>
+            rev.id !== matchingRevision.id &&
+            (!driveFile.md5Checksum ||
+              rev.md5Checksum === driveFile.md5Checksum),
+        );
+
+      const bytes = await downloadDriveRevision(
+        target.driveFileId,
+        matchingRevision.id,
+        imageLimit,
+        target.targetContentHash,
+      );
+
+      const mimeType =
+        matchingRevision.mimeType ||
+        driveFile.mimeType ||
+        (/\.png$/i.test(target.fileName) ? "image/png" : "image/jpeg");
+
+      const updated = await updateDriveFileContent(
+        { ...driveFile, mimeType },
+        bytes,
+        driveFile.version,
+      );
+
+      let deletedPreviousRevision = false;
+      if (currentHeadRevision) {
+        try {
+          await deleteDriveRevision(target.driveFileId, currentHeadRevision.id);
+          deletedPreviousRevision = true;
+        } catch (err) {
+          // Non-owners on personal My Drive files may not be allowed to delete older revisions;
+          // the file itself is already restored to the exact original bytes of targetNumber.
+          console.warn(
+            "QA Visual: se restauró la versión pero Drive no permitió borrar la revisión anterior",
+            err,
+          );
+        }
+      }
+
+      await ctx.runMutation(
+        internal.qaVisual.pieceVersions.triggerSyncAfterUpload,
+        { campaignId: target.campaignId },
+      );
+
+      return {
+        ok: true,
+        restoredNumber: target.targetNumber,
+        deletedPreviousRevision,
+        driveVersion: updated.version,
+      };
+    } catch (error) {
+      if (error instanceof DriveRequestError) {
+        if (error.status === 403) {
+          return {
+            ok: false,
+            error:
+              "Google Drive rechazó la operación (403). Es posible que el propietario restrinja el acceso a revisiones anteriores.",
+          };
+        }
+        if (error.status === 409) {
+          return {
+            ok: false,
+            error:
+              "El archivo cambió en Drive mientras se restauraba la versión. Actualizá desde Drive e intentá de nuevo.",
+          };
+        }
+      }
+      console.error("QA Visual: error al restaurar versión en Drive", error);
+      return {
+        ok: false,
+        error:
+          "No se pudo restaurar la versión anterior en Google Drive. Intentá de nuevo en unos segundos.",
+      };
     }
   },
 });

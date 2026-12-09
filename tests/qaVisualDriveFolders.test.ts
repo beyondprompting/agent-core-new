@@ -10,7 +10,10 @@ import {
 import sharp from "sharp";
 import { authorizeMedia } from "../convex/qaVisual/drive";
 import { buildAssistantSystemPrompt } from "../convex/qaVisual/campaignAssistant";
-import { uploadNewVersion } from "../convex/qaVisual/pieceVersionUpload";
+import {
+  restoreVersion,
+  uploadNewVersion,
+} from "../convex/qaVisual/pieceVersionUpload";
 import { prepareDriveImage } from "../convex/qaVisual/preview.node";
 import { qaAssistant } from "../convex/qaVisual/qaModels";
 
@@ -658,4 +661,129 @@ test("prepareDriveImage tolerates Drive version bumps when md5Checksum still mat
       ),
     /La pieza cambió o ya no está en DESPLIEGUE/,
   );
+});
+
+test("restoreVersion downloads exact md5 revision, patches Drive, deletes replaced revision and triggers sync", async (t) => {
+  await drive(t);
+  const v1Bytes = await sharp({
+    create: { width: 20, height: 20, channels: 4, background: "#0055ff" },
+  })
+    .png()
+    .toBuffer();
+  const v2Bytes = await sharp({
+    create: { width: 20, height: 20, channels: 4, background: "#ff0055" },
+  })
+    .png()
+    .toBuffer();
+  const v1Md5 = createHash("md5").update(v1Bytes).digest("hex");
+  const v2Md5 = createHash("md5").update(v2Bytes).digest("hex");
+
+  let patchBytes: Buffer | null = null;
+  let deletedRevId: string | null = null;
+  let deleteStatus = 204;
+  let syncTriggered = 0;
+
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://oauth2.googleapis.com/token")
+        return Response.json({ access_token: "test-token", expires_in: 3600 });
+      if (url.startsWith("https://www.googleapis.com/upload/drive/v3/files/piece-restore-id")) {
+        patchBytes = Buffer.from(init?.body as Uint8Array);
+        return Response.json({
+          id: "piece-restore-id",
+          name: "PIEZA_TEST.png",
+          mimeType: "image/png",
+          version: "6",
+          md5Checksum: v1Md5,
+        });
+      }
+      if (url.includes("/files/piece-restore-id/revisions/rev-1?alt=media")) {
+        return new Response(new Uint8Array(v1Bytes), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      if (url.includes("/files/piece-restore-id/revisions/rev-2") && init?.method === "DELETE") {
+        deletedRevId = "rev-2";
+        return new Response(null, { status: deleteStatus });
+      }
+      if (url.includes("/files/piece-restore-id/revisions")) {
+        return Response.json({
+          revisions: [
+            { id: "rev-1", md5Checksum: v1Md5, mimeType: "image/png", size: String(v1Bytes.length) },
+            { id: "rev-2", md5Checksum: v2Md5, mimeType: "image/png", size: String(v2Bytes.length) },
+          ],
+        });
+      }
+      if (url.startsWith("https://www.googleapis.com/drive/v3/files/piece-restore-id")) {
+        return Response.json({
+          id: "piece-restore-id",
+          name: "PIEZA_TEST.png",
+          mimeType: "image/png",
+          version: "5",
+          md5Checksum: v2Md5,
+          capabilities: { canEdit: true },
+        });
+      }
+      return fetch(input, init);
+    },
+  );
+
+  const handler = (
+    restoreVersion as unknown as {
+      _handler(
+        ctx: unknown,
+        args: { pieceVersionId: string },
+      ): Promise<{
+        ok: boolean;
+        error?: string;
+        restoredNumber?: number;
+        deletedPreviousRevision?: boolean;
+      }>;
+    }
+  )._handler;
+
+  const makeCtx = (targetOverride?: Record<string, unknown>) => ({
+    runQuery: async () =>
+      targetOverride ?? {
+        alreadyCurrent: false,
+        differentDriveFile: false,
+        campaignId: "camp-1",
+        driveFileId: "piece-restore-id",
+        fileName: "PIEZA_TEST.png",
+        targetNumber: 1,
+        targetContentHash: v1Md5,
+        currentNumber: 2,
+        currentContentHash: v2Md5,
+      },
+    runMutation: async () => {
+      syncTriggered++;
+    },
+  });
+
+  // Refuses when target belongs to a different Drive file.
+  const diffFile = await handler(makeCtx({ differentDriveFile: true }), {
+    pieceVersionId: "pv-1",
+  });
+  assert.equal(diffFile.ok, false);
+  assert.match(diffFile.error ?? "", /otro archivo/);
+
+  // Restores exact v1 bytes, deletes rev-2 and triggers sync.
+  const ok = await handler(makeCtx(), { pieceVersionId: "pv-1" });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.restoredNumber, 1);
+  assert.equal(ok.deletedPreviousRevision, true);
+  assert.deepEqual(patchBytes, v1Bytes);
+  assert.equal(deletedRevId, "rev-2");
+  assert.equal(syncTriggered, 1);
+
+  // If Drive returns 403 on DELETE revision, restore still succeeds cleanly.
+  deleteStatus = 403;
+  const okKeepTemp = await handler(makeCtx(), { pieceVersionId: "pv-1" });
+  assert.equal(okKeepTemp.ok, true);
+  assert.equal(okKeepTemp.deletedPreviousRevision, false);
+  assert.equal(syncTriggered, 2);
 });
