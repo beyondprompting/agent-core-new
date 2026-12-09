@@ -22,7 +22,10 @@ import {
   campaignError,
   type CampaignCardData,
 } from "@/app/lib/qa-visual/campaign-model";
-import { CampaignAssistant } from "./CampaignAssistant";
+import {
+  CampaignAssistant,
+  type AssistantHandoff,
+} from "./CampaignAssistant";
 import {
   FolderChecklist,
   type FolderInspection,
@@ -113,6 +116,8 @@ export function CampaignForm({
   >(null);
   const [mappingBusy, setMappingBusy] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantHandoff, setAssistantHandoff] =
+    useState<AssistantHandoff | null>(null);
   // The CSV was corrected or pieces were excluded: the campaign is already updating.
   const [updating, setUpdating] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -632,6 +637,10 @@ export function CampaignForm({
                 loading={pending === "inspect" || checking}
                 onBusy={setMappingBusy}
                 onRefresh={() => void verify()}
+                onAskAssistant={(handoff) => {
+                  setAssistantHandoff(handoff);
+                  setAssistantOpen(true);
+                }}
                 onChanged={(next) => {
                   if (campaign) setUpdating(true);
                   if (next) adoptInspection(next);
@@ -708,6 +717,8 @@ export function CampaignForm({
             <CampaignAssistant
               inspection={inspection}
               step={step}
+              handoff={assistantHandoff}
+              onHandoffConsumed={() => setAssistantHandoff(null)}
               onClose={() => setAssistantOpen(false)}
             />
           )}

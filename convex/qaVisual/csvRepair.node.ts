@@ -58,27 +58,36 @@ const reviewSchema = z.object({
     z.object({
       piece: z.string(),
       order: z.string().nullable(),
+      recommendedMode: z.enum(["same", "csv"]).nullable(),
       explanation: z.string(),
     }),
   ),
 });
 
 const reviewPrompt = `Sos el asistente de QA Visual que revisa el mapeo de piezas de una campaña antes de analizarlas.
-Cada imagen de la carpeta de piezas tiene que tener una fila en el CSV interno de producción cuyo ID_PIEZA sea igual al nombre del archivo sin la extensión, y esa fila tiene que decir lo mismo que un pedido de la matriz del cliente en CAMPAÑA, FASE, CANAL, MEDIO_PLATAFORMA y FORMATO_TIPO.
-El código ya detectó las diferencias. Tu trabajo es explicarlas y proponer cómo corregirlas. No modificás nada: una persona decide.
+Cada imagen de la carpeta de piezas tiene que tener una fila en el CSV interno de producción cuyo ID_PIEZA sea igual al nombre del archivo sin la extensión, y esa fila tiene que coincidir con un pedido de la matriz del cliente en CAMPAÑA, FASE, CANAL, MEDIO_PLATAFORMA y FORMATO_TIPO.
+El código ya detectó las diferencias. Tu trabajo es identificar el pedido o fila correcto, decidir cuál es la mejor acción para la persona y explicarlo con claridad. No modificás nada: una persona decide.
 
 Recibís:
 - "sinFila": piezas que no tienen fila en el CSV (o cuyo ID está repetido). Cada una trae "filasPosibles": las filas libres del CSV (que no usa ninguna pieza) más parecidas a su nombre.
 - "sinPedido": piezas cuya fila del CSV no coincide con ningún pedido, con los pedidos más parecidos de la matriz y las columnas en las que difieren.
 - "variosPedidos": piezas cuya fila coincide con más de un pedido.
+- "equivalenciasActivas" (opcional): equivalencias ya aprobadas en esta campaña entre un valor del CSV y uno de la matriz.
 
 Para cada pieza de "sinFila" respondé en "rows": la línea (csvLine) de una de sus "filasPosibles" que le corresponde o null si ninguna corresponde con seguridad, y una explicación.
-Para cada pieza de "sinPedido" y "variosPedidos" respondé en "orders": la fila del pedido de la matriz ("order") que le corresponde o null si no se puede saber con seguridad, y una explicación.
+Para cada pieza de "sinPedido" y "variosPedidos" respondé en "orders":
+- "order": la fila del pedido de la matriz que le corresponde, o null si no se puede saber con seguridad.
+- "recommendedMode": "same" si conviene aprobar equivalencia («Son lo mismo», sin editar el CSV), "csv" si conviene corregir el valor en el CSV, o null si "order" es null.
+- "explanation": explicación breve en español.
 
-Reglas:
+Reglas de razonamiento:
 - Elegí solo entre las opciones que recibís. Usá cada fila libre como máximo una vez.
-- Emparejá solo si los datos son coherentes (formato, medidas, canal, medio, producto, fecha). Si dudás entre dos opciones o las medidas no coinciden, respondé null.
-- La explicación es en español, de una sola oración breve (menos de 200 caracteres): qué diferencia hay (citando los valores) y qué tiene que hacer la persona para corregirla en el CSV. Si la diferencia es solo de nombre (por ejemplo «BANNER HOR» frente a «Banner»), decí que puede corregir el CSV o aprobar que dicen lo mismo.
+- Usá el nombre del archivo ("archivo") y sus medidas ("medidas") como referencia fuerte para saber qué plataforma, canal, formato y producto representa realmente la pieza. No elijas un pedido de otra plataforma o canal que contradiga el nombre del archivo solo porque difiere en menos columnas.
+- Si existen "equivalenciasActivas", tené en cuenta que una equivalencia global previa puede hacer que un dato mal cargado en el CSV coincida accidentalmente con un pedido de otra plataforma o canal. En ese caso, elegí el pedido coherente con el nombre del archivo y recomendá "csv" para corregir el campo mal cargado.
+- Cuándo recomendar "same" (equivalencia): únicamente cuando el valor del CSV y el de la matriz nombran el mismo concepto con distinta escritura, abreviación o convención de nombres, ambos tienen texto y son coherentes con el archivo.
+- Cuándo recomendar "csv" (editar el CSV): cuando falta un dato en el CSV o cuando el dato cargado en el CSV está equivocado (es un concepto distinto al que corresponde al archivo y al pedido de la matriz). Nunca recomiendes "same" entre conceptos distintos (por ejemplo, plataformas distintas, canales distintos o formatos de distinta naturaleza).
+- Si dudás entre dos opciones o las medidas no coinciden de forma coherente, respondé order/csvLine en null.
+- La explicación es en español, de una sola oración breve (menos de 200 caracteres): qué diferencia hay (citando los valores) y por qué conviene aprobar equivalencia o corregir el CSV.
 - Nunca propongas cambiar la matriz del cliente.`;
 
 export type MappingSuggestion = {
@@ -89,6 +98,8 @@ export type MappingSuggestion = {
   /** Free CSV row (pieces without a row) or matrix order chosen by the model. */
   csvLine?: number;
   order?: string;
+  /** Whether the AI recommends approving an equivalence ("same") or editing the CSV ("csv"). */
+  recommendedMode?: "same" | "csv";
   /** Verified changes of the CSV; empty when nothing can be proposed. */
   edits: CsvEdit[];
   /** Differences with the chosen order that the team may approve as equivalent. */
@@ -217,7 +228,20 @@ export async function reviewMapping(
     notice =
       "Hay demasiadas diferencias para revisarlas con IA. Revisá la nomenclatura del CSV y de las piezas.";
   else {
+    const activeEquivalences = (context.overrides ?? [])
+      .filter(
+        (o) => o.kind === "matrixEquivalence" && o.column && o.from && o.to,
+      )
+      .map((o) => ({
+        columna: o.column!,
+        csv: o.from!,
+        matriz: o.to!,
+        alcance: o.pieceKey ? `pieza (${o.pieceKey})` : "toda la campaña",
+      }));
     const prompt = JSON.stringify({
+      ...(activeEquivalences.length
+        ? { equivalenciasActivas: activeEquivalences }
+        : {}),
       sinFila: rowProblems.map((p) => ({
         archivo: p.piece,
         ...(p.width && p.height ? { medidas: `${p.width}x${p.height}` } : {}),
@@ -383,7 +407,12 @@ export async function reviewMapping(
       else if (verified.warnings.length)
         suggestion.rejected = `No se propone: ${verified.warnings[0]}`;
       else {
+        const canEquate = candidate.differences.every(
+          (d) => d.csvValue.trim() && d.matrixValue.trim(),
+        );
         suggestion.order = candidate.row;
+        suggestion.recommendedMode =
+          answer?.recommendedMode === "same" && canEquate ? "same" : "csv";
         suggestion.edits = edits;
         suggestion.equivalences = candidate.differences;
       }

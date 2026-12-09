@@ -20,9 +20,16 @@ type ChatMessage = {
   text: string;
 };
 
+export type AssistantHandoff = {
+  id: number;
+  prompt: string;
+  focusContext: Record<string, unknown>;
+};
+
 export function buildCampaignAssistantContext(
   inspection: ValidInspection,
   step: "sources" | "pieces",
+  focusContext?: Record<string, unknown>,
 ) {
   const summary = inspection.deploymentSummary;
   const mapping = inspection.mapping;
@@ -86,6 +93,7 @@ export function buildCampaignAssistantContext(
       summary?.conflictingDuplicates ?? []
     ).slice(0, 15),
     mapeo: mappingContext ?? { estado: "pendiente" },
+    ...(focusContext ? { piezaEnFoco: focusContext } : {}),
   });
 }
 
@@ -116,10 +124,14 @@ function quickQuestionsFor(
 export function CampaignAssistant({
   inspection,
   step,
+  handoff,
+  onHandoffConsumed,
   onClose,
 }: {
   inspection: ValidInspection;
   step: "sources" | "pieces";
+  handoff?: AssistantHandoff | null;
+  onHandoffConsumed?: () => void;
   onClose: () => void;
 }) {
   const ask = useAction(api.qaVisual.campaignAssistant.ask);
@@ -128,19 +140,29 @@ export function CampaignAssistant({
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [activeFocus, setActiveFocus] = useState<
+    Record<string, unknown> | undefined
+  >();
   const scrollRef = useRef<HTMLDivElement>(null);
   const initializedFolder = useRef<string | undefined>(undefined);
+  const consumedHandoffId = useRef<number | undefined>(undefined);
+  const threadIdRef = useRef<string | undefined>(undefined);
+  threadIdRef.current = threadId;
 
   const contextJson = useMemo(
-    () => buildCampaignAssistantContext(inspection, step),
-    [inspection, step],
+    () => buildCampaignAssistantContext(inspection, step, activeFocus),
+    [inspection, step, activeFocus],
   );
   const suggestions = useMemo(
     () => quickQuestionsFor(inspection, step),
     [inspection, step],
   );
 
-  async function send(question?: string, resetThread = false) {
+  async function send(
+    question?: string,
+    resetThread = false,
+    focusOverride?: Record<string, unknown>,
+  ) {
     if (busy) return;
     const trimmed = question?.trim();
     if (question !== undefined && !trimmed) return;
@@ -153,12 +175,16 @@ export function CampaignAssistant({
       ]);
       setInput("");
     }
+    const nextContext =
+      focusOverride !== undefined
+        ? buildCampaignAssistantContext(inspection, step, focusOverride)
+        : contextJson;
     try {
       const result = await ask({
-        threadId: resetThread ? undefined : threadId,
+        threadId: resetThread ? undefined : threadIdRef.current,
         campaignName: inspection.folder.name,
         question: trimmed,
-        context: contextJson,
+        context: nextContext,
       });
       setThreadId(result.threadId);
       setMessages((prev) => [
@@ -181,9 +207,26 @@ export function CampaignAssistant({
     initializedFolder.current = inspection.folder.id;
     setThreadId(undefined);
     setMessages([]);
+    if (handoff && consumedHandoffId.current !== handoff.id) {
+      consumedHandoffId.current = handoff.id;
+      setActiveFocus(handoff.focusContext);
+      onHandoffConsumed?.();
+      void send(handoff.prompt, true, handoff.focusContext);
+      return;
+    }
+    setActiveFocus(undefined);
     void send(undefined, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inspection.folder.id]);
+
+  useEffect(() => {
+    if (!handoff || consumedHandoffId.current === handoff.id || busy) return;
+    consumedHandoffId.current = handoff.id;
+    setActiveFocus(handoff.focusContext);
+    onHandoffConsumed?.();
+    void send(handoff.prompt, false, handoff.focusContext);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handoff, busy]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({

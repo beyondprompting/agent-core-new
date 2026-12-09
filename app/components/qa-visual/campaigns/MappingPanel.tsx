@@ -30,6 +30,7 @@ import {
   Download,
   EyeOff,
   LoaderCircle,
+  MessageSquare,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -50,6 +51,7 @@ import {
 } from "@/convex/qaVisual/model/similarity";
 import type { FolderInspection, SourceSelection } from "./FolderChecklist";
 import { CellChange, ValueChange } from "./ValueChange";
+import type { AssistantHandoff } from "./CampaignAssistant";
 import { diffSummary, diffText } from "@/app/lib/qa-visual/text-diff";
 
 type Mapping = NonNullable<
@@ -379,6 +381,7 @@ export function MappingPanel({
   loading = false,
   onBusy,
   onRefresh,
+  onAskAssistant,
   onChanged,
 }: {
   mapping: Mapping;
@@ -396,6 +399,8 @@ export function MappingPanel({
   onBusy: (busy: boolean) => void;
   /** Read-only re-check of Drive (does not mark the campaign as already updating). */
   onRefresh?: () => void;
+  /** Opens the campaign assistant chat with focused context for a specific piece/cell. */
+  onAskAssistant?: (handoff: AssistantHandoff) => void;
   /** The CSV, the exclusions or the equivalences changed: verify again. */
   onChanged: (inspection?: FolderInspection) => void;
 }) {
@@ -1319,11 +1324,118 @@ export function MappingPanel({
     setPicker({ piece: "", text: "", all: false });
   };
 
+  function askAssistantAbout(problem: Problem, column?: string) {
+    if (!onAskAssistant) return;
+    const piece = problem.piece;
+    const order = shownOrder(problem);
+    const suggestion = suggestions.get(piece);
+    const csvValues = Object.fromEntries(
+      (problem.csv ?? []).map((v) => [columnName[v.column] ?? v.column, v.value]),
+    );
+    const diff = column
+      ? (order?.differences ?? futureDifferences(piece))?.find(
+          (d) => d.column === column,
+        )
+      : undefined;
+    const focusContext: Record<string, unknown> = {
+      archivo: piece,
+      ...(problem.width && problem.height
+        ? { medidasImagen: `${problem.width}x${problem.height}` }
+        : {}),
+      estadoProblema: problem.status,
+      ...(problem.csvLines?.length ? { filasCsv: problem.csvLines } : {}),
+      datosCsv: csvValues,
+      ...(order
+        ? {
+            pedidoComparadoActualmente: {
+              filaMatriz: order.row,
+              valores: Object.fromEntries(
+                order.values.map((v) => [
+                  columnName[v.column] ?? v.column,
+                  v.value,
+                ]),
+              ),
+              ...(order.width && order.height
+                ? { medidas: `${order.width}x${order.height}` }
+                : {}),
+              diferencias: order.differences.map((d) => ({
+                columna: columnName[d.column] ?? d.column,
+                csv: d.csvValue || "(vacío)",
+                matriz: d.matrixValue || "(vacío)",
+              })),
+            },
+          }
+        : {}),
+      ...(problem.candidates?.length
+        ? {
+            todosLosPedidosCandidatosDeLaMatriz: problem.candidates
+              .slice(0, 8)
+              .map((c) => ({
+                filaMatriz: c.row,
+                valores: Object.fromEntries(
+                  c.values.map((v) => [
+                    columnName[v.column] ?? v.column,
+                    v.value,
+                  ]),
+                ),
+                ...(c.width && c.height
+                  ? { medidas: `${c.width}x${c.height}` }
+                  : {}),
+                diferencias: c.differences.map((d) => ({
+                  columna: columnName[d.column] ?? d.column,
+                  csv: d.csvValue || "(vacío)",
+                  matriz: d.matrixValue || "(vacío)",
+                })),
+              })),
+          }
+        : {}),
+      ...(equivalences?.items.length
+        ? {
+            equivalenciasActivasEnLaCampana: equivalences.items.map((e) => ({
+              columna: columnName[e.column] ?? e.column,
+              csv: e.csvValue,
+              matriz: e.matrixValue,
+              alcance: e.piece ? `solo pieza ${e.piece}` : "toda la campaña",
+            })),
+          }
+        : {}),
+      ...(suggestion
+        ? {
+            recomendacionActualDeLaIa: {
+              origen: suggestion.source,
+              filaMatrizSugerida: suggestion.order,
+              filaCsvSugerida: suggestion.csvLine,
+              accionRecomendada:
+                suggestion.recommendedMode === "same"
+                  ? "Aprobar equivalencia («Son lo mismo»)"
+                  : suggestion.hasEdits
+                    ? "Cambiar el CSV"
+                    : "Sin edición propuesta",
+              explicacion: suggestion.explanation,
+            },
+          }
+        : {}),
+    };
+    const prompt = diff
+      ? `Explicame en detalle qué conviene hacer con la pieza «${stem(piece)}» (${columnName[diff.column] ?? diff.column}: «${diff.csvValue || "(vacío)"}» en el CSV vs «${diff.matrixValue}» en la matriz). ¿Conviene aprobar «Son lo mismo», cambiar el CSV o elegir otro pedido de la matriz?`
+      : `Explicame en detalle qué problema tiene la pieza «${stem(piece)}» y cuál es la mejor acción para resolverla.`;
+    onAskAssistant({
+      id: Date.now(),
+      prompt,
+      focusContext,
+    });
+  }
+
   /**
    * The small panel of one cell: a title that says what is wrong, only what fixes that cell,
    * and, on the right, the AI and «Excluir». Nothing else.
    */
-  function cellPanel(problem: Problem, title: ReactNode, body: ReactNode) {
+  function cellPanel(
+    problem: Problem,
+    title: ReactNode,
+    body: ReactNode,
+    column?: string,
+  ) {
     const piece = problem.piece;
     const state = stateOf(piece);
     const suggestion = suggestions.get(piece);
@@ -1339,6 +1451,18 @@ export function MappingPanel({
         <div className="qc-cellpanel-head">
           <strong>{title}</strong>
           <span className="qc-cellpanel-tools">
+            {onAskAssistant && state !== "exclude" && (
+              <button
+                type="button"
+                className="qc-button ghost small"
+                disabled={busy}
+                title="Abrir el chat del asistente con el contexto de esta pieza"
+                onClick={() => askAssistantAbout(problem, column)}
+              >
+                <MessageSquare size={13} aria-hidden />
+                Consultar en chat
+              </button>
+            )}
             {!reviewing && hasCsv && state !== "exclude" && (
               <button
                 type="button"
@@ -1671,17 +1795,34 @@ export function MappingPanel({
     const canEquate = order.differences.every(
       (d) => d.csvValue.trim() && d.matrixValue.trim(),
     );
+    const recommendedMode =
+      suggestion?.recommendedMode === "same" && canEquate ? "same" : "csv";
+    const recommendSame = aiProposed && recommendedMode === "same";
+    const recommendCsv = aiProposed && recommendedMode === "csv";
     return cellPanel(
       problem,
       title,
       <>
         {aiProposed && suggestion && (
           <div className="qc-cellpanel-ai">
-            <span className="qc-cellpanel-ai-title">
-              <Sparkles size={13} aria-hidden />
-              Propuesta de la IA: cambiar «{difference.csvValue || "(vacío)"}»
-              por «{difference.matrixValue}» en el CSV
-            </span>
+            <div className="qc-cellpanel-ai-head">
+              <span className="qc-cellpanel-ai-title">
+                <Sparkles size={13} aria-hidden />
+                {recommendSame
+                  ? `Propuesta de la IA: aprobar «Son lo mismo» («${difference.csvValue}» = «${difference.matrixValue}»)`
+                  : `Propuesta de la IA: cambiar «${difference.csvValue || "(vacío)"}» por «${difference.matrixValue}» en el CSV`}
+              </span>
+              {onAskAssistant && (
+                <button
+                  type="button"
+                  className="qc-link-button qc-cellpanel-ai-chat"
+                  onClick={() => askAssistantAbout(problem, column)}
+                >
+                  <MessageSquare size={12} aria-hidden />
+                  Profundizar en chat
+                </button>
+              )}
+            </div>
             {suggestion.explanation && (
               <p className="qc-cellpanel-ai-why">{suggestion.explanation}</p>
             )}
@@ -1692,12 +1833,18 @@ export function MappingPanel({
             type="button"
             role="radio"
             aria-checked={mode === "same"}
+            className={recommendSame ? "is-ai-proposal" : undefined}
             disabled={busy || !canEquate}
             onClick={() =>
               choose(piece, { order: order.row, mode: "same", scope })
             }
           >
-            <b>Son lo mismo</b>
+            <span className="qc-choice-head">
+              <b>Son lo mismo</b>
+              {recommendSame && (
+                <span className="qc-choice-badge">Propuesta de la IA</span>
+              )}
+            </span>
             <small>
               {canEquate
                 ? "El CSV no se cambia."
@@ -1708,7 +1855,7 @@ export function MappingPanel({
             type="button"
             role="radio"
             aria-checked={mode === "csv"}
-            className={aiProposed ? "is-ai-proposal" : undefined}
+            className={recommendCsv ? "is-ai-proposal" : undefined}
             disabled={busy}
             onClick={() =>
               choose(
@@ -1721,14 +1868,14 @@ export function MappingPanel({
           >
             <span className="qc-choice-head">
               <b>Cambiar el CSV a «{difference.matrixValue}»</b>
-              {aiProposed && (
+              {recommendCsv && (
                 <span className="qc-choice-badge">Propuesta de la IA</span>
               )}
             </span>
             <small>
               {mode === "csv"
                 ? "Marcado: se escribe cuando apliques."
-                : aiProposed
+                : recommendCsv
                   ? "Es la opción que se marca si tocás el casillero o «Marcar propuestas»."
                   : "Se escribe cuando apliques."}
             </small>
@@ -1836,6 +1983,7 @@ export function MappingPanel({
           </ul>
         )}
       </>,
+      column,
     );
   }
 

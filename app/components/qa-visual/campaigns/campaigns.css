@@ -2861,12 +2861,27 @@ html.dark .qa-campaigns ::selection {
   flex-direction: column;
   gap: 4px;
 }
+.qa-campaigns .qc-cellpanel-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .qa-campaigns .qc-cellpanel-ai-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
+}
+.qa-campaigns .qc-cellpanel-ai-chat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  margin: 0;
+  white-space: nowrap;
 }
 .qa-campaigns .qc-cellpanel-ai-why {
   margin: 0;

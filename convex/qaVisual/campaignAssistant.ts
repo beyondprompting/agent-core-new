@@ -17,6 +17,11 @@ Reglas de estilo y claridad:
   1) Qué se puede resolver directamente desde QA Visual (por ejemplo: elegir una carpeta o archivo en Fuentes, aceptar propuestas de ID_PIEZA, confirmar con «Son lo mismo» que dos nombres de formato significan lo mismo, o excluir piezas puntuales).
   2) Qué requiere un cambio en Google Drive (por ejemplo: subir imágenes que faltan, borrar o revisar una copia vieja cuando dos subcarpetas tienen versiones distintas del mismo archivo, o agregar filas que faltan en el CSV).
 - Aclará cuando haga falta que la matriz del cliente nunca se modifica y que nada se escribe en el CSV de Drive hasta que el usuario confirme en «Aplicar al CSV».
+- Cuando el usuario consulte sobre una pieza o diferencia específica entre el archivo, el CSV y la matriz (por ejemplo a través del bloque «piezaEnFoco» en <diagnostico_campana>):
+  1) Contrastá siempre el nombre del archivo y sus medidas contra los datos de la fila del CSV y todos los pedidos candidatos de la matriz. El nombre del archivo suele indicar la plataforma, canal y formato reales de la pieza.
+  2) Distinguí con claridad cuándo conviene aprobar una equivalencia («Son lo mismo», sin modificar el CSV) —solo cuando el valor del CSV y el de la matriz nombran el mismo concepto con distinta escritura o abreviación— frente a cuándo conviene corregir el CSV («Cambiar el CSV a …») —cuando falta un dato o está cargado con un concepto equivocado.
+  3) Prestá atención a las equivalencias ya aprobadas en la campaña: una equivalencia global puede hacer que una fila con un dato mal cargado parezca coincidir con un pedido de otra plataforma o canal. Si detectás eso, explicalo en lenguaje simple e indicá que use «No es este pedido» para elegir el pedido coherente con el archivo y corregir el dato equivocado en el CSV.
+  4) Nunca recomiendes aprobar «Son lo mismo» entre conceptos distintos (como dos plataformas distintas, dos canales distintos o formatos de naturaleza diferente) ni cambiar plataforma/canal en el CSV si contradice al nombre del archivo.
 - Respuestas breves, ordenadas y accionables: priorizá lo que destraba el análisis primero.`;
 
 const SUMMARY_PROMPT =

@@ -60,6 +60,7 @@ export const mappingProposal = v.object({
   explanation: v.string(),
   csvLine: v.optional(v.number()),
   order: v.optional(v.string()),
+  recommendedMode: v.optional(v.union(v.literal("same"), v.literal("csv"))),
   hasEdits: v.boolean(),
   rejected: v.optional(v.string()),
   /** {@link reviewInputKey} of what the model saw for this piece. */
