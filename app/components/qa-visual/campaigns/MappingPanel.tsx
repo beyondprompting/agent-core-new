@@ -832,8 +832,17 @@ export function MappingPanel({
     }
     return { piece };
   };
-  const choose = (piece: string, choice: Choice | undefined) =>
+  const autoMarked = useRef(new Set<string>());
+  const proposalKey = (piece: string, proposal: Choice) =>
+    `${piece}|${proposal.csvLine ?? ""}|${proposal.order ?? ""}`;
+  const rememberProposal = (piece: string) => {
+    const proposal = proposalOf(piece);
+    if (proposal) autoMarked.current.add(proposalKey(piece, proposal));
+  };
+  const choose = (piece: string, choice: Choice | undefined) => {
+    if (!choice) rememberProposal(piece);
     saveManual([anchored(piece, choice)]);
+  };
   /** The change the AI or the code proposes for a piece, when it can be marked as it is. */
   const proposalOf = (piece: string): Choice | undefined => {
     const s = suggestions.get(piece);
@@ -851,16 +860,40 @@ export function MappingPanel({
         if (used.has(proposal.csvLine)) return [];
         used.add(proposal.csvLine);
       }
+      autoMarked.current.add(proposalKey(piece, proposal));
       return [anchored(piece, proposal)];
     });
     saveManual(marked);
   };
   /** «Descartar»: no change stays marked. */
-  const dismissChoices = () =>
+  const dismissChoices = () => {
+    for (const piece of Object.keys(choices)) rememberProposal(piece);
     saveManual(Object.keys(choices).map((piece) => ({ piece })));
+  };
   /** After applying: the choices of the corrected pieces are done. */
   const discardChoices = (pieces: string[]) =>
     saveManual([...new Set(pieces)].map((piece) => ({ piece })));
+
+  // Auto-mark valid AI proposals so the user can go straight to «Revisar y aplicar»,
+  // while still being able to uncheck or edit any row beforehand.
+  useEffect(() => {
+    if (!ready || !hasCsv || loadingReview) return;
+    const toMark: string[] = [];
+    for (const problem of ready.problems) {
+      const piece = problem.piece;
+      if (choices[piece]) continue;
+      const suggestion = suggestions.get(piece);
+      if (!suggestion || suggestion.source !== "ai") continue;
+      const proposal = proposalOf(piece);
+      if (!proposal) continue;
+      const key = proposalKey(piece, proposal);
+      if (autoMarked.current.has(key)) continue;
+      autoMarked.current.add(key);
+      toMark.push(piece);
+    }
+    if (toMark.length) acceptProposals(toMark);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, hasCsv, loadingReview, answers, saved]);
 
   // Pieces without a current answer of the AI (new, changed, outdated or failed) nor a row
   // the code found by the name.
@@ -879,10 +912,16 @@ export function MappingPanel({
     run("start", async () => {
       if (!ready || !hasCsv || !pieces.length) return;
       const missing = pieces.filter(isUnreviewed);
+      const targets = missing.length ? missing : pieces;
+      for (const piece of targets) {
+        for (const key of [...autoMarked.current]) {
+          if (key.startsWith(`${piece}|`)) autoMarked.current.delete(key);
+        }
+      }
       await startReview({
         campaignId,
         selection,
-        pieces: missing.length ? missing : pieces,
+        pieces: targets,
       });
       setChecked(undefined);
       setAuthorized(false);
@@ -2923,6 +2962,16 @@ export function MappingPanel({
         </td>
       );
     const choice = choices[problem.piece];
+    const suggestion = suggestions.get(problem.piece);
+    const aiProposed = Boolean(
+      order &&
+        suggestion &&
+        !suggestion.outdated &&
+        !suggestion.rejected &&
+        !suggestion.failed &&
+        suggestion.source === "ai" &&
+        suggestion.order === order.row,
+    );
     if (order && choice?.order === order.row && choice.mode === "csv")
       return (
         <td
@@ -2934,18 +2983,13 @@ export function MappingPanel({
             before={difference.csvValue}
             after={difference.matrixValue}
           />
+          {aiProposed && (
+            <span className="qc-cell-why">
+              Propuesta de la IA · fila {order.row} de la matriz
+            </span>
+          )}
         </td>
       );
-    const suggestion = suggestions.get(problem.piece);
-    const aiProposed = Boolean(
-      order &&
-        suggestion &&
-        !suggestion.outdated &&
-        !suggestion.rejected &&
-        !suggestion.failed &&
-        suggestion.source === "ai" &&
-        suggestion.order === order.row,
-    );
     if (aiProposed && order)
       return (
         <td
