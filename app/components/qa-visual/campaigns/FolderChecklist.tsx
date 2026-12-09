@@ -62,7 +62,14 @@ export function FolderChecklist({
   onSelect: (selection: SourceSelection) => void;
 }) {
   const [changing, setChanging] = useState<Role[]>([]);
-  const order = ["folder", "RECURSOS", "EDITABLES", "DESPLIEGUE", "ignored"];
+  const order = [
+    "folder",
+    "RECURSOS",
+    "EDITABLES",
+    "DESPLIEGUE",
+    "duplicates",
+    "ignored",
+  ];
 
   function chooseFolder(role: Role, folderId: string) {
     const { folderKey, fileKey } = roles[role];

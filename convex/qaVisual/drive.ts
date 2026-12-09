@@ -2,7 +2,7 @@
 
 import { v } from "convex/values";
 import { internalAction } from "../_generated/server";
-import { driveContentUrl, driveToken, getDriveFile, imageLimit, isCampaignFolder } from "./driveClient";
+import { driveContentUrl, driveToken, getDriveFile, imageLimit, isCampaignFolder, isInsideFolder } from "./driveClient";
 import { imageMime } from "./driveSource.node";
 
 export const authorizeMedia = internalAction({
@@ -17,11 +17,26 @@ export const authorizeMedia = internalAction({
     const file = await getDriveFile(id);
     const parentId = file?.parents?.[0];
     if (!file || file.trashed || file.version !== version || !parentId) return null;
-    if (parentId !== deploymentFolderId) {
-      const parent = await getDriveFile(parentId);
-      if (!parent || parent.trashed || !isCampaignFolder(parent, "DESPLIEGUE") ||
-          !parent.parents?.includes(driveFolderId)) return null;
+    let authorized = deploymentFolderId
+      ? await isInsideFolder(file, deploymentFolderId)
+      : false;
+    if (!authorized) {
+      // Fallback: walk up to check whether any ancestor is a DESPLIEGUE/VISUALES folder under driveFolderId.
+      let currentId: string | undefined = parentId;
+      for (let depth = 0; depth < 6 && currentId; depth++) {
+        const folder = await getDriveFile(currentId);
+        if (!folder || folder.trashed) break;
+        if (
+          isCampaignFolder(folder, "DESPLIEGUE") &&
+          folder.parents?.includes(driveFolderId)
+        ) {
+          authorized = true;
+          break;
+        }
+        currentId = folder.parents?.[0];
+      }
     }
+    if (!authorized) return null;
 
     const mime = imageMime(file);
     const size = Number(file.size);

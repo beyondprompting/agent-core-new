@@ -7,16 +7,15 @@ import { internalAction, type ActionCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import {
   downloadDriveFile,
-  listDriveFolder,
   DriveRequestError,
   csvLimit,
   matrixLimit,
   type DriveFile,
 } from "./driveClient";
 import {
+  collectDeploymentTree,
   listDriveCampaign,
   deploymentPieces,
-  imageMime,
   parseDriveCsv,
   DriveFolderError,
 } from "./driveSource.node";
@@ -273,19 +272,16 @@ export const run = internalAction({
           matrixFile = asDrive(originals.excel);
           csvFile = asDrive(originals.csv);
           deploymentFolderId = originals.deploymentFolderId;
-          const deployment = await listDriveFolder(deploymentFolderId);
-          ignoredFiles = deployment
-            .filter((f) => !imageMime(f))
-            .map((f) => ({
-              name: f.name,
-              reason:
-                "Solo se analizan PNG y JPEG; no se recorren subcarpetas.",
-            }));
+          const deployment = await collectDeploymentTree(deploymentFolderId);
+          ignoredFiles = deployment.ignored.map(({ file, path }) => ({
+            name: path ? `${path} / ${file.name}` : file.name,
+            reason: "Solo se analizan PNG y JPEG.",
+          }));
           inventory = {
             campaignName: begun.campaign.driveFolderName ?? begun.campaign.name,
             matrix: null,
             csv: null,
-            pieces: await deploymentPieces(deployment),
+            pieces: await deploymentPieces(deployment.files),
             notices: [],
           };
         } else {

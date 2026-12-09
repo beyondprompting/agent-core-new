@@ -1,11 +1,17 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
-import { downloadDriveFile, getDriveFile, imageLimit } from "./driveClient";
+import { downloadDriveFile, getDriveFile, imageLimit, isInsideFolder } from "./driveClient";
 import { imageMime } from "./driveSource.node";
 
 export async function prepareDriveImage(folderId: string, id: string, version: string) {
   const file = await getDriveFile(id);
-  if (!file || file.trashed || !file.parents?.includes(folderId) || file.version !== version || !imageMime(file))
+  if (
+    !file ||
+    file.trashed ||
+    file.version !== version ||
+    !imageMime(file) ||
+    !(await isInsideFolder(file, folderId))
+  )
     throw new Error("La pieza cambió o ya no está en DESPLIEGUE.");
   const original = await downloadDriveFile(file, imageLimit);
   const image = sharp(original, { limitInputPixels: 32_000_000 });

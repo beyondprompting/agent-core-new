@@ -371,6 +371,7 @@ export function MappingSummary({
  */
 export function MappingPanel({
   mapping,
+  deploymentSummary,
   campaignId,
   draft,
   selection,
@@ -381,6 +382,7 @@ export function MappingPanel({
   onChanged,
 }: {
   mapping: Mapping;
+  deploymentSummary?: Extract<FolderInspection, { folder: unknown }>["deploymentSummary"];
   campaignId: Id<"qaVisualCampaigns">;
   /** The campaign is being registered: nothing is imported until it is created. */
   draft: boolean;
@@ -2610,7 +2612,78 @@ export function MappingPanel({
           )}
         </header>
         <ul className="qc-findings-list">
+          {deploymentSummary &&
+            deploymentSummary.conflictingDuplicates.length > 0 && (
+              <li className="qc-finding warning">
+                <span className="qc-finding-count">
+                  {deploymentSummary.conflictingDuplicates.length}
+                </span>
+                <div className="qc-finding-body">
+                  <strong>
+                    {plural(
+                      deploymentSummary.conflictingDuplicates.length,
+                      "pieza está repetida con contenido distinto en más de una subcarpeta",
+                      "piezas están repetidas con contenido distinto en más de una subcarpeta",
+                    )}
+                  </strong>
+                  <p>
+                    En Drive hay dos versiones diferentes del mismo archivo.
+                    Para mapear usamos la más reciente, pero conviene borrar la
+                    copia vieja en Drive para no analizar la equivocada.
+                  </p>
+                  <ul className="qc-finding-lines">
+                    {deploymentSummary.conflictingDuplicates
+                      .slice(0, 5)
+                      .map((dup) => (
+                        <li key={dup.name}>
+                          <span>
+                            <b>{stem(dup.name)}</b>:{" "}
+                            {dup.files
+                              .map((f, idx) =>
+                                idx === 0
+                                  ? `${f.path} (más reciente)`
+                                  : f.path,
+                              )
+                              .join(" y ")}
+                          </span>
+                        </li>
+                      ))}
+                    {deploymentSummary.conflictingDuplicates.length > 5 && (
+                      <li className="qc-finding-more">
+                        y{" "}
+                        {plural(
+                          deploymentSummary.conflictingDuplicates.length - 5,
+                          "pieza más",
+                          "piezas más",
+                        )}
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              </li>
+            )}
           {kinds.map(finding)}
+          {deploymentSummary &&
+            deploymentSummary.identicalDuplicates.length > 0 && (
+              <li className="qc-finding info">
+                <span className="qc-finding-count">
+                  {deploymentSummary.identicalDuplicates.length}
+                </span>
+                <div className="qc-finding-body">
+                  <strong>
+                    {plural(
+                      deploymentSummary.identicalDuplicates.length,
+                      "archivo está copiado idéntico en más de una subcarpeta",
+                      "archivos están copiados idénticos en más de una subcarpeta",
+                    )}
+                  </strong>
+                  <p>
+                    Como son copias exactamente iguales, QA Visual las unifica
+                    automáticamente para que cada pieza se analice una sola vez.
+                  </p>
+                </div>
+              </li>
+            )}
           {orphans > 0 && (
             <li className="qc-finding info">
               <span className="qc-finding-count">{orphans}</span>
@@ -2941,7 +3014,7 @@ export function MappingPanel({
                 <th scope="col" className="qc-grid-check">
                   <span className="qc-sr-only">Marcar para aplicar</span>
                 </th>
-                <th scope="col">Línea</th>
+                <th scope="col">Fila CSV</th>
                 <th scope="col">ID_PIEZA</th>
                 {tableColumns.map((column) => (
                   <th key={column} scope="col">
@@ -3096,7 +3169,7 @@ export function MappingPanel({
     { id: "summary" as const, label: "Hallazgos", enabled: true },
     {
       id: "table" as const,
-      label: "Revisar en la tabla",
+      label: "Ver detalle por pieza",
       enabled: ordered.length > 0,
     },
     {

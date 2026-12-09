@@ -13,6 +13,7 @@ import {
   Link2,
   LoaderCircle,
   RefreshCw,
+  Sparkles,
   X,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
@@ -21,6 +22,7 @@ import {
   campaignError,
   type CampaignCardData,
 } from "@/app/lib/qa-visual/campaign-model";
+import { CampaignAssistant } from "./CampaignAssistant";
 import {
   FolderChecklist,
   type FolderInspection,
@@ -110,6 +112,7 @@ export function CampaignForm({
     "inspect" | "draft" | "save" | null
   >(null);
   const [mappingBusy, setMappingBusy] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   // The CSV was corrected or pieces were excluded: the campaign is already updating.
   const [updating, setUpdating] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -431,38 +434,54 @@ export function CampaignForm({
             <X size={18} aria-hidden />
           </button>
         </div>
-        <ol className="qc-stepper" aria-label="Pasos">
-          {steps.map((name, index) => {
-            const at = steps.indexOf(step);
-            const state =
-              index < at ? "done" : index === at ? "current" : "next";
-            // Going back is always possible; going to the pieces needs valid sources.
-            const reachable =
-              index < at || (name === "pieces" && at < index && ready);
-            return (
-              <li
-                key={name}
-                className={state}
-                aria-current={state === "current" ? "step" : undefined}
-              >
-                <button
-                  type="button"
-                  disabled={!reachable || Boolean(pending) || mappingBusy}
-                  onClick={() => goTo(name)}
+        <div className="qc-stepper-bar">
+          <ol className="qc-stepper" aria-label="Pasos">
+            {steps.map((name, index) => {
+              const at = steps.indexOf(step);
+              const state =
+                index < at ? "done" : index === at ? "current" : "next";
+              // Going back is always possible; going to the pieces needs valid sources.
+              const reachable =
+                index < at || (name === "pieces" && at < index && ready);
+              return (
+                <li
+                  key={name}
+                  className={state}
+                  aria-current={state === "current" ? "step" : undefined}
                 >
-                  <span className="qc-step-num">
-                    {state === "done" ? (
-                      <Check size={12} aria-hidden />
-                    ) : (
-                      index + 1
-                    )}
-                  </span>
-                  {stepNames[name]}
-                </button>
-              </li>
-            );
-          })}
-        </ol>
+                  <button
+                    type="button"
+                    disabled={!reachable || Boolean(pending) || mappingBusy}
+                    onClick={() => goTo(name)}
+                  >
+                    <span className="qc-step-num">
+                      {state === "done" ? (
+                        <Check size={12} aria-hidden />
+                      ) : (
+                        index + 1
+                      )}
+                    </span>
+                    {stepNames[name]}
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+          {step !== "link" && inspection && "folder" in inspection && (
+            <button
+              type="button"
+              className={`qc-button small ${assistantOpen ? "primary" : "secondary"} qc-assistant-toggle`}
+              aria-expanded={assistantOpen}
+              onClick={() => setAssistantOpen((prev) => !prev)}
+            >
+              <Sparkles size={14} aria-hidden />
+              {assistantOpen ? "Ocultar asistente" : "Asistente"}
+            </button>
+          )}
+        </div>
+        <div
+          className={`qc-dialog-split${assistantOpen && step !== "link" && inspection && "folder" in inspection ? " with-assistant" : ""}`}
+        >
         <div className={`qc-dialog-body${step === "pieces" ? " fill" : ""}`}>
           {step === "link" && (
             <div className="qc-link-step">
@@ -523,7 +542,10 @@ export function CampaignForm({
                     </span>
                     <div>
                       <b>DESPLIEGUE o VISUALES</b>
-                      <span>Las piezas en PNG o JPEG.</span>
+                      <span>
+                        Las piezas en PNG o JPEG (también recorre subcarpetas
+                        como OFFLINE y ONLINE).
+                      </span>
                     </div>
                   </li>
                 </ol>
@@ -602,6 +624,7 @@ export function CampaignForm({
             ("folder" in inspection && inspection.mapping && campaignId ? (
               <MappingPanel
                 mapping={inspection.mapping}
+                deploymentSummary={inspection.deploymentSummary}
                 campaignId={campaignId}
                 draft={!campaign}
                 selection={selection}
@@ -625,7 +648,20 @@ export function CampaignForm({
                       ? inspection.error
                       : inspection.mapping
                         ? "Volvé a las fuentes y tocá «Siguiente: piezas»."
-                        : "Hacen falta la matriz, el CSV y la carpeta de piezas con imágenes."}
+                        : (() => {
+                            const missing: string[] = [];
+                            if (!inspection.selection.excelFileId)
+                              missing.push("elegir la matriz Excel");
+                            if (!inspection.selection.csvFileId)
+                              missing.push("elegir el CSV de producción");
+                            if (inspection.images === 0)
+                              missing.push(
+                                "una carpeta de piezas con imágenes PNG o JPEG",
+                              );
+                            return missing.length
+                              ? `Falta ${missing.join(", ")}.`
+                              : "Hacen falta la matriz, el CSV y la carpeta de piezas con imágenes.";
+                          })()}
                   </p>
                   <button
                     type="button"
@@ -663,6 +699,17 @@ export function CampaignForm({
             <p className="qc-error" role="alert">
               {error}
             </p>
+          )}
+        </div>
+        {assistantOpen &&
+          step !== "link" &&
+          inspection &&
+          "folder" in inspection && (
+            <CampaignAssistant
+              inspection={inspection}
+              step={step}
+              onClose={() => setAssistantOpen(false)}
+            />
           )}
         </div>
         {unlinked && (

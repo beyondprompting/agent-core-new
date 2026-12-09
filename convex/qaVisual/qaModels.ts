@@ -40,3 +40,16 @@ export const qaCsvFixer: LLMConfig = {
   model: google(csvFixModelId),
   modelId: csvFixModelId,
 };
+
+/**
+ * Conversational assistant for campaign setup & mapping diagnostics (uses @convex-dev/agent).
+ * Defaults to Gemini 3.8 Flash as requested.
+ */
+const assistantModelId =
+  process.env.QA_VISUAL_ASSISTANT_MODEL?.trim() || "gemini-3.8-flash";
+
+export const qaAssistant: LLMConfig = {
+  provider: "gemini",
+  model: google(assistantModelId),
+  modelId: assistantModelId,
+};

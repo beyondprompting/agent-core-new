@@ -8,6 +8,8 @@ import {
   listDriveCampaign,
 } from "../convex/qaVisual/driveSource.node";
 import { authorizeMedia } from "../convex/qaVisual/drive";
+import { buildAssistantSystemPrompt } from "../convex/qaVisual/campaignAssistant";
+import { qaAssistant } from "../convex/qaVisual/qaModels";
 
 const cells = {
   A1: "CAMPAÑA",
@@ -313,4 +315,171 @@ test("original images are served from the chosen pieces folder", async (t) => {
     "a folder that is not DESPLIEGUE needs to be chosen",
   );
   assert.ok(await handler({}, { ...args, deploymentFolderId: "custom" }));
+});
+
+test("inspectDriveFolder traverses nested subfolders under VISUALES and distinguishes identical vs conflicting duplicates", async (t) => {
+  const d = await drive(t);
+  // Replace flat VISUALES contents with nested OFFLINE/ANUNCIAR + ONLINE/DOMICILIO + ONLINE/WEB.
+  const offline = folder("offline", "OFFLINE", ["visuals"]);
+  const online = folder("online", "ONLINE", ["visuals"]);
+  const anunciar = folder("anunciar", "ANUNCIAR", ["offline"]);
+  const domicilio = folder("domicilio", "DOMICILIO", ["online"]);
+  const web = folder("web", "WEB", ["online"]);
+  d.listings["visuals"] = [offline, online];
+  d.listings["offline"] = [anunciar];
+  d.listings["online"] = [domicilio, web];
+  d.listings["anunciar"] = [
+    {
+      id: "img-a",
+      name: "PIEZA_OFFLINE.png",
+      mimeType: "image/png",
+      version: "1",
+      md5Checksum: "aaa",
+      modifiedTime: "2026-11-12T10:00:00Z",
+      parents: ["anunciar"],
+    },
+  ];
+  d.listings["domicilio"] = [
+    {
+      id: "img-same-1",
+      name: "PIEZA_IGUAL.png",
+      mimeType: "image/png",
+      version: "1",
+      md5Checksum: "same-md5",
+      modifiedTime: "2026-11-12T10:00:00Z",
+      parents: ["domicilio"],
+    },
+    {
+      id: "img-diff-dom",
+      name: "PIEZA_DISTINTA.png",
+      mimeType: "image/png",
+      version: "1",
+      md5Checksum: "md5-new",
+      modifiedTime: "2026-11-13T16:30:00Z",
+      size: "2000",
+      parents: ["domicilio"],
+    },
+  ];
+  d.listings["web"] = [
+    {
+      id: "img-same-2",
+      name: "PIEZA_IGUAL.png",
+      mimeType: "image/png",
+      version: "1",
+      md5Checksum: "same-md5",
+      modifiedTime: "2026-11-13T16:18:00Z",
+      parents: ["web"],
+    },
+    {
+      id: "img-diff-web",
+      name: "PIEZA_DISTINTA.png",
+      mimeType: "image/png",
+      version: "1",
+      md5Checksum: "md5-old",
+      modifiedTime: "2026-11-13T16:18:00Z",
+      size: "1990",
+      parents: ["web"],
+    },
+  ];
+  d.listings["csv-folder"].push({
+    id: "csv",
+    name: "PROD.csv",
+    mimeType: "text/csv",
+    version: "1",
+  });
+
+  const result = await inspectDriveFolder(
+    "https://drive.google.com/drive/folders/root",
+    {
+      resourcesFolderId: "client",
+      editablesFolderId: "csv-folder",
+    },
+  );
+  assert.ok("folder" in result);
+  assert.equal(result.images, 3);
+  assert.equal(result.deploymentSummary?.subfolders.length, 3);
+  assert.equal(result.deploymentSummary?.identicalDuplicates.length, 1);
+  assert.equal(
+    result.deploymentSummary?.identicalDuplicates[0].name,
+    "PIEZA_IGUAL.png",
+  );
+  assert.equal(result.deploymentSummary?.conflictingDuplicates.length, 1);
+  assert.equal(
+    result.deploymentSummary?.conflictingDuplicates[0].name,
+    "PIEZA_DISTINTA.png",
+  );
+  // Newest version comes first.
+  assert.equal(
+    result.deploymentSummary?.conflictingDuplicates[0].files[0].path,
+    "ONLINE / DOMICILIO",
+  );
+  assert.ok(result.checks.some((c) => c.key === "duplicates"));
+  assert.ok(
+    result.folders.some((f) => f.name === "Visuales / OFFLINE / ANUNCIAR"),
+  );
+});
+
+test("authorizeMedia allows images nested inside subfolders of the chosen deployment folder", async (t) => {
+  await drive(t);
+  const handler = (
+    authorizeMedia as unknown as {
+      _handler(ctx: unknown, args: Record<string, string>): Promise<unknown>;
+    }
+  )._handler;
+  const nestedImage: DriveFile = {
+    id: "nested-img",
+    name: "pieza.png",
+    mimeType: "image/png",
+    version: "1",
+    size: "100",
+    parents: ["anunciar"],
+  };
+  const metadata = new Map<string, DriveFile>([
+    ["nested-img", nestedImage],
+    ["anunciar", folder("anunciar", "ANUNCIAR", ["offline"])],
+    ["offline", folder("offline", "OFFLINE", ["visuals"])],
+    ["visuals", folder("visuals", "VISUALES", ["root"])],
+  ]);
+  const fetch = globalThis.fetch;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string | URL, init?: RequestInit) => {
+      const id = new URL(String(input)).pathname.split("/").at(-1)!;
+      return metadata.has(id)
+        ? Response.json(metadata.get(id))
+        : fetch(input, init);
+    },
+  );
+  assert.ok(
+    await handler(
+      {},
+      {
+        driveFolderId: "root",
+        deploymentFolderId: "visuals",
+        id: "nested-img",
+        version: "1",
+      },
+    ),
+  );
+  assert.equal(
+    await handler(
+      {},
+      {
+        driveFolderId: "unrelated-root",
+        deploymentFolderId: "other-folder",
+        id: "nested-img",
+        version: "1",
+      },
+    ),
+    null,
+  );
+});
+
+test("campaign assistant uses Gemini 3.8 Flash and keeps ID_PIEZA in its instructions", () => {
+  assert.equal(qaAssistant.modelId, "gemini-3.8-flash");
+  const system = buildAssistantSystemPrompt('{"campana":"AVENGERS"}');
+  assert.match(system, /ID_PIEZA/);
+  assert.match(system, /<diagnostico_campana>/);
+  assert.match(system, /AVENGERS/);
 });

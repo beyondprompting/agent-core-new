@@ -151,12 +151,22 @@ function pick(candidates: DriveFile[], chosen?: string) {
 }
 
 export type FolderCheck = {
-  key: "folder" | CampaignFolder | "ignored";
+  key: "folder" | CampaignFolder | "duplicates" | "ignored";
   status: "ok" | "missing" | "choose" | "info";
   title: string;
   detail?: string;
   /** Folder used for this source, preselected in the folder picker. */
   folderId?: string;
+};
+export type DuplicateIdentical = { name: string; paths: string[] };
+export type DuplicateConflict = {
+  name: string;
+  files: { path: string; modifiedTime?: string; size?: number }[];
+};
+export type DeploymentSummary = {
+  subfolders: { path: string; count: number }[];
+  identicalDuplicates: DuplicateIdentical[];
+  conflictingDuplicates: DuplicateConflict[];
 };
 export type FolderOption = { id: string; name: string };
 export type FolderInspection =
@@ -165,12 +175,14 @@ export type FolderInspection =
       ok: boolean;
       folder: { id: string; name: string };
       checks: FolderCheck[];
-      /** Folders the user can pick for each source: the shared folder and two levels below. */
+      /** Folders the user can pick for each source: the shared folder and up to 3 levels below. */
       folders: FolderOption[];
       matrices: { id: string; name: string }[];
       csvs: { id: string; name: string }[];
       images: number;
       selection: SourceSelection;
+      /** Subfolder breakdown and duplicate detection across the pieces folder tree. */
+      deploymentSummary?: DeploymentSummary;
       /** Pieces ↔ CSV ↔ matrix check, once the three sources are found (§5.5). */
       mapping?: FolderMapping;
     };
@@ -287,14 +299,43 @@ async function resolveRoleFolder(
         )
           throw error;
       }
-      const parent =
-        file &&
-        subfolders.find((f) =>
-          file.parents?.includes(f.shortcutDetails?.targetId ?? f.id),
-        );
-      if (file && parent && isDriveFolder(file)) {
-        candidate = file;
-        label = `${parent.name} / ${file.name}`;
+      if (file && isDriveFolder(file)) {
+        // Walk up to 4 levels to verify `file` is inside `root` (or one of its top-level shortcuts).
+        const chain: string[] = [file.name];
+        let current: DriveFile | null = file;
+        let matched = false;
+        for (let depth = 0; depth < 4 && current?.parents?.length; depth++) {
+          const directTop = subfolders.find((f) =>
+            current!.parents!.includes(f.shortcutDetails?.targetId ?? f.id),
+          );
+          if (directTop) {
+            chain.unshift(directTop.name);
+            matched = true;
+            break;
+          }
+          if (current.parents.includes(root.id)) {
+            matched = true;
+            break;
+          }
+          const parentId = current.parents[0];
+          let parent: DriveFile | null = null;
+          try {
+            parent = await getDriveFile(parentId);
+          } catch (error) {
+            if (
+              !(error instanceof DriveRequestError) ||
+              ![403, 404].includes(error.status)
+            )
+              throw error;
+          }
+          if (!parent || parent.trashed) break;
+          chain.unshift(parent.name);
+          current = parent;
+        }
+        if (matched) {
+          candidate = file;
+          label = chain.join(" / ");
+        }
       }
     }
     if (!candidate) return { ok: false, problem: "chosen_gone" };
@@ -369,23 +410,182 @@ async function folderOptions(
     { id: root.id, name: `${root.name} (carpeta compartida)` },
   ];
   const subfolders = children.filter(isDriveFolder).sort(byName).slice(0, 60);
-  const nested = await inBatches(subfolders, 8, async (folder) => {
+  const level2 = await inBatches(subfolders, 8, async (folder) => {
     const id = folder.shortcutDetails?.targetId ?? folder.id;
     const files = await list(id, true).catch(() => [] as DriveFile[]);
     return {
       folder,
       id,
-      inner: files.filter(isDriveFolder),
+      inner: files.filter(isDriveFolder).slice(0, 40),
     };
   });
-  for (const { folder, id, inner } of nested) {
+  const level2Entries = level2.flatMap(({ folder, inner }) =>
+    inner.map((sub) => ({
+      parentName: folder.name,
+      sub,
+      subId: sub.shortcutDetails?.targetId ?? sub.id,
+    })),
+  );
+  const level3ByParent = new Map<string, DriveFile[]>();
+  const level3Results = await inBatches(
+    level2Entries.slice(0, 60),
+    8,
+    async (entry) => {
+      const files = await list(entry.subId, true).catch(() => [] as DriveFile[]);
+      return { id: entry.subId, inner: files.filter(isDriveFolder).slice(0, 30) };
+    },
+  );
+  for (const item of level3Results) level3ByParent.set(item.id, item.inner);
+
+  for (const { folder, id, inner } of level2) {
     options.push({ id, name: folder.name });
-    for (const sub of inner.slice(0, 40)) {
+    for (const sub of inner) {
       const subId = sub.shortcutDetails?.targetId ?? sub.id;
-      options.push({ id: subId, name: `${folder.name} / ${sub.name}` });
+      const prefix = `${folder.name} / ${sub.name}`;
+      options.push({ id: subId, name: prefix });
+      for (const leaf of level3ByParent.get(subId) ?? []) {
+        const leafId = leaf.shortcutDetails?.targetId ?? leaf.id;
+        options.push({ id: leafId, name: `${prefix} / ${leaf.name}` });
+      }
     }
   }
   return options.slice(0, 300);
+}
+
+const MAX_DEPLOYMENT_DEPTH = 5;
+const MAX_DEPLOYMENT_SUBFOLDERS = 120;
+
+/**
+ * Recursively collects all PNG/JPEG pieces inside the deployment folder tree.
+ * Identical copies (same filename key and identical MD5) are deduplicated cleanly;
+ * same-name files with different content are flagged explicitly as conflicts.
+ */
+export async function collectDeploymentTree(
+  folderId: string,
+  list: (id: string, foldersOnly?: boolean) => Promise<DriveFile[]> = folderLister(),
+): Promise<{
+  files: DriveFile[];
+  uniqueImages: DriveFile[];
+  ignored: { file: DriveFile; path: string }[];
+  summary: DeploymentSummary;
+}> {
+  const visited = new Set<string>([folderId]);
+  let folderCount = 0;
+  const collected: { file: DriveFile; path: string }[] = [];
+  const ignored: { file: DriveFile; path: string }[] = [];
+  const folderCounts = new Map<string, number>();
+
+  async function walk(id: string, prefix: string, depth: number) {
+    const items = await list(id);
+    const subfolders: { folder: DriveFile; path: string }[] = [];
+    for (const item of items) {
+      if (isDriveFolder(item)) {
+        if (depth < MAX_DEPLOYMENT_DEPTH && folderCount < MAX_DEPLOYMENT_SUBFOLDERS) {
+          folderCount++;
+          subfolders.push({
+            folder: item,
+            path: prefix ? `${prefix} / ${item.name}` : item.name,
+          });
+        }
+        continue;
+      }
+      if (item.version && imageMime(item)) {
+        collected.push({ file: item, path: prefix });
+        if (prefix) folderCounts.set(prefix, (folderCounts.get(prefix) ?? 0) + 1);
+      } else {
+        ignored.push({ file: item, path: prefix });
+      }
+    }
+    await inBatches(subfolders, 6, async ({ folder, path }) => {
+      const opened = await openFolder(folder);
+      if (typeof opened === "string" || visited.has(opened.id)) return;
+      visited.add(opened.id);
+      await walk(opened.id, path, depth + 1);
+    });
+  }
+
+  await walk(folderId, "", 0);
+
+  const byKey = new Map<string, { file: DriveFile; path: string }[]>();
+  for (const entry of collected) {
+    const key = pieceKey(entry.file.name);
+    const group = byKey.get(key);
+    if (group) group.push(entry);
+    else byKey.set(key, [entry]);
+  }
+
+  const files: DriveFile[] = [];
+  const uniqueImages: DriveFile[] = [];
+  const identicalDuplicates: DuplicateIdentical[] = [];
+  const conflictingDuplicates: DuplicateConflict[] = [];
+
+  for (const group of byKey.values()) {
+    if (group.length === 1) {
+      files.push(group[0].file);
+      uniqueImages.push(group[0].file);
+      continue;
+    }
+    const uniqueIds = new Set(group.map((g) => g.file.id));
+    const md5s = group.map((g) => g.file.md5Checksum);
+    const allSameContent =
+      uniqueIds.size === 1 ||
+      (md5s.every(Boolean) && new Set(md5s).size === 1);
+    if (allSameContent) {
+      const sorted = [...group].sort(
+        (a, b) =>
+          a.path.localeCompare(b.path, "es") ||
+          a.file.id.localeCompare(b.file.id),
+      );
+      files.push(sorted[0].file);
+      uniqueImages.push(sorted[0].file);
+      identicalDuplicates.push({
+        name: sorted[0].file.name,
+        paths: sorted.map((g) => g.path || "(carpeta principal)"),
+      });
+    } else {
+      const sorted = [...group].sort(
+        (a, b) =>
+          (Date.parse(b.file.modifiedTime ?? "") || 0) -
+            (Date.parse(a.file.modifiedTime ?? "") || 0) ||
+          a.path.localeCompare(b.path, "es") ||
+          a.file.id.localeCompare(b.file.id),
+      );
+      uniqueImages.push(sorted[0].file);
+      const seenIds = new Set<string>();
+      for (const entry of sorted) {
+        if (seenIds.has(entry.file.id)) continue;
+        seenIds.add(entry.file.id);
+        files.push(entry.file);
+      }
+      conflictingDuplicates.push({
+        name: sorted[0].file.name,
+        files: sorted.map((g) => ({
+          path: g.path || "(carpeta principal)",
+          ...(g.file.modifiedTime ? { modifiedTime: g.file.modifiedTime } : {}),
+          ...(Number(g.file.size) > 0 ? { size: Number(g.file.size) } : {}),
+        })),
+      });
+    }
+  }
+
+  const subfolders = [...folderCounts.entries()]
+    .sort(([a], [b]) => a.localeCompare(b, "es"))
+    .map(([path, count]) => ({ path, count }));
+
+  return {
+    files,
+    uniqueImages,
+    ignored,
+    summary: {
+      subfolders,
+      identicalDuplicates: identicalDuplicates.sort((a, b) =>
+        a.name.localeCompare(b.name, "es"),
+      ),
+      conflictingDuplicates: conflictingDuplicates.sort((a, b) =>
+        a.name.localeCompare(b.name, "es"),
+      ),
+    },
+  };
 }
 
 export async function readFolderState(url: string, selection: SourceSelection) {
@@ -410,6 +610,7 @@ export async function readFolderState(url: string, selection: SourceSelection) {
   const list = folderLister();
   const roles = {} as Record<CampaignFolder, RoleFolder>;
   const listings = new Map<CampaignFolder, DriveFile[]>();
+  let deploymentTree: Awaited<ReturnType<typeof collectDeploymentTree>> | undefined;
   await Promise.all(
     campaignFolders.map(async (role) => {
       const result = await resolveRoleFolder(
@@ -421,7 +622,12 @@ export async function readFolderState(url: string, selection: SourceSelection) {
       roles[role] = result;
       if (!result.ok) return;
       try {
-        listings.set(role, await list(result.id));
+        if (role === "DESPLIEGUE") {
+          deploymentTree = await collectDeploymentTree(result.id, list);
+          listings.set(role, deploymentTree.uniqueImages);
+        } else {
+          listings.set(role, await list(result.id));
+        }
       } catch {
         roles[role] = { ok: false, problem: "unreadable" };
       }
@@ -429,7 +635,7 @@ export async function readFolderState(url: string, selection: SourceSelection) {
   );
   const matrices = matrixCandidates(listings.get("RECURSOS") ?? []);
   const csvs = csvCandidatesOf(listings.get("EDITABLES") ?? []);
-  const deployment = listings.get("DESPLIEGUE") ?? [];
+  const deployment = deploymentTree?.uniqueImages ?? [];
   return {
     root,
     children,
@@ -439,6 +645,7 @@ export async function readFolderState(url: string, selection: SourceSelection) {
     matrices,
     csvs,
     deployment,
+    deploymentTree,
     matrix: pick(matrices, selection.excelFileId),
     csv: pick(csvs, selection.csvFileId),
   };
@@ -454,8 +661,17 @@ export async function inspectDriveFolder(
 ): Promise<FolderInspection> {
   const state = await readFolderState(url, selection);
   if ("error" in state) return { ok: false, error: state.error! };
-  const { root, roles, listings, matrices, csvs, deployment, matrix, csv } =
-    state;
+  const {
+    root,
+    roles,
+    listings,
+    matrices,
+    csvs,
+    deployment,
+    deploymentTree,
+    matrix,
+    csv,
+  } = state;
   const checks: FolderCheck[] = [
     {
       key: "folder",
@@ -536,19 +752,28 @@ export async function inspectDriveFolder(
               detail: "Elegí el CSV de producción de esta campaña.",
             }),
     });
-  if (listings.has("DESPLIEGUE"))
+  const summary = deploymentTree?.summary;
+  const importableCount = deploymentTree?.files.length ?? images.length;
+  if (listings.has("DESPLIEGUE")) {
+    const subfolderSummary = summary?.subfolders.length
+      ? `Incluye ${summary.subfolders.length} ${summary.subfolders.length === 1 ? "subcarpeta" : "subcarpetas"}: ${summary.subfolders
+          .slice(0, 6)
+          .map((s) => `${s.path} (${s.count})`)
+          .join(", ")}${summary.subfolders.length > 6 ? ` y ${summary.subfolders.length - 6} más` : ""}.`
+      : undefined;
     checks.push({
       key: "DESPLIEGUE",
       folderId: folderId("DESPLIEGUE"),
       ...(images.length
         ? {
             status:
-              images.length > 1000 ? ("missing" as const) : ("ok" as const),
+              importableCount > 1000 ? ("missing" as const) : ("ok" as const),
             title: `${named("DESPLIEGUE")} · ${images.length} ${images.length === 1 ? "imagen" : "imágenes"} PNG o JPEG`,
             detail:
-              images.length > 1000
+              importableCount > 1000
                 ? "Supera el límite de 1000 piezas por campaña."
-                : "Se preparan miniaturas e imágenes de análisis después de importar.",
+                : subfolderSummary ??
+                  "Se preparan miniaturas e imágenes de análisis después de importar.",
           }
         : {
             status: "info" as const,
@@ -557,16 +782,40 @@ export async function inspectDriveFolder(
               "Podés registrar la campaña igual; las piezas aparecen al actualizar desde Drive.",
           }),
     });
-  const ignored = deployment.filter(
-    (file) => !(file.version && imageMime(file)),
-  );
+  }
+  if (
+    summary &&
+    (summary.conflictingDuplicates.length > 0 ||
+      summary.identicalDuplicates.length > 0)
+  ) {
+    const conflicts = summary.conflictingDuplicates.length;
+    const identical = summary.identicalDuplicates.length;
+    const parts: string[] = [];
+    if (conflicts > 0)
+      parts.push(
+        `${conflicts} ${conflicts === 1 ? "pieza tiene versiones distintas" : "piezas tienen versiones distintas"} en más de una subcarpeta (se toma la más reciente para mapear; revisalas en Drive para evitar analizar la versión equivocada).`,
+      );
+    if (identical > 0)
+      parts.push(
+        `${identical} ${identical === 1 ? "archivo está copiado idéntico" : "archivos están copiados idénticos"} en más de una subcarpeta y se unifican automáticamente.`,
+      );
+    checks.push({
+      key: "duplicates",
+      status: "info",
+      title:
+        conflicts > 0
+          ? `${conflicts} ${conflicts === 1 ? "archivo repetido con contenido distinto" : "archivos repetidos con contenido distinto"} entre subcarpetas`
+          : `${identical} ${identical === 1 ? "copia idéntica" : "copias idénticas"} entre subcarpetas`,
+      detail: parts.join(" "),
+    });
+  }
+  const ignored = deploymentTree?.ignored ?? [];
   if (ignored.length)
     checks.push({
       key: "ignored",
       status: "info",
       title: `${ignored.length} ${ignored.length === 1 ? "archivo" : "archivos"} de ${named("DESPLIEGUE")} no se analizan`,
-      detail:
-        "Solo se revisan imágenes PNG y JPEG. Las subcarpetas y otros formatos se ignoran.",
+      detail: "Solo se revisan imágenes PNG y JPEG; otros formatos se ignoran.",
     });
   const chosenFolders: SourceSelection = {};
   for (const role of campaignFolders) {
@@ -578,7 +827,7 @@ export async function inspectDriveFolder(
     ok:
       checks.every(
         (check) => check.status === "ok" || check.status === "info",
-      ) && images.length <= 1000,
+      ) && importableCount <= 1000,
     folder: { id: root.id, name: root.name },
     checks,
     folders: await folderOptions(root, state.children, state.list),
@@ -590,6 +839,7 @@ export async function inspectDriveFolder(
       ...(matrix ? { excelFileId: matrix.id } : {}),
       ...(csv ? { csvFileId: csv.id } : {}),
     },
+    ...(summary ? { deploymentSummary: summary } : {}),
     mapping: await folderMapping(state, excluded, overrides, sources),
   };
 }
@@ -663,10 +913,20 @@ export async function listDriveCampaign(
           result.problem === "trashed" ? undefined : "sources",
         );
       }
+      if (role === "DESPLIEGUE") {
+        const tree = await collectDeploymentTree(result.id, list);
+        return {
+          folderId: result.id,
+          name: result.name,
+          files: tree.files,
+          ignored: tree.ignored,
+        };
+      }
       return {
         folderId: result.id,
         name: result.name,
         files: await list(result.id),
+        ignored: [] as { file: DriveFile; path: string }[],
       };
     }),
   );
@@ -732,15 +992,10 @@ export async function listDriveCampaign(
   );
   return {
     folderId: root.id,
-    ignoredFiles: (deployment?.files ?? [])
-      .filter((file) => !imageMime(file))
-      .map((file) => ({
-        name: file.name,
-        reason:
-          file.mimeType === folderMime
-            ? "Subcarpeta: no se recorren sus archivos."
-            : "Solo se analizan PNG y JPEG.",
-      })),
+    ignoredFiles: (deployment?.ignored ?? []).map(({ file, path }) => ({
+      name: path ? `${path} / ${file.name}` : file.name,
+      reason: "Solo se analizan PNG y JPEG.",
+    })),
     inventory,
     matrix,
     csv,

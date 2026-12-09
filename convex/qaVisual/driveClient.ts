@@ -157,6 +157,33 @@ export async function getDriveFile(id: string): Promise<DriveFile | null> {
   return response.json();
 }
 
+/**
+ * Checks that `file` lives directly in `ancestorFolderId` or inside one of its non-trashed
+ * subfolders (up to `maxDepth` levels). Flat folders require zero extra Drive API calls.
+ */
+export async function isInsideFolder(
+  file: DriveFile,
+  ancestorFolderId: string,
+  maxDepth = 5,
+): Promise<boolean> {
+  if (file.parents?.includes(ancestorFolderId)) return true;
+  let parentIds = file.parents ?? [];
+  const seen = new Set<string>([file.id]);
+  for (let depth = 0; depth < maxDepth && parentIds.length; depth++) {
+    const nextParents: string[] = [];
+    for (const parentId of parentIds) {
+      if (seen.has(parentId)) continue;
+      seen.add(parentId);
+      const parent = await getDriveFile(parentId);
+      if (!parent || parent.trashed) continue;
+      if (parent.parents?.includes(ancestorFolderId)) return true;
+      if (parent.parents?.length) nextParents.push(...parent.parents);
+    }
+    parentIds = nextParents;
+  }
+  return false;
+}
+
 export async function listDriveFolder(id: string, foldersOnly = false) {
   const files: DriveFile[] = [];
   const filter = foldersOnly
