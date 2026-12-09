@@ -382,7 +382,10 @@ export function MappingPanel({
   onChanged,
 }: {
   mapping: Mapping;
-  deploymentSummary?: Extract<FolderInspection, { folder: unknown }>["deploymentSummary"];
+  deploymentSummary?: Extract<
+    FolderInspection,
+    { folder: unknown }
+  >["deploymentSummary"];
   campaignId: Id<"qaVisualCampaigns">;
   /** The campaign is being registered: nothing is imported until it is created. */
   draft: boolean;
@@ -543,7 +546,9 @@ export function MappingPanel({
     if (!ready) return;
     const active = new Set(ready.problems.map((p) => p.piece));
     setChosen((prev) =>
-      prev.every((p) => active.has(p)) ? prev : prev.filter((p) => active.has(p)),
+      prev.every((p) => active.has(p))
+        ? prev
+        : prev.filter((p) => active.has(p)),
     );
   }, [ready]);
   // Runs, answers and choices belong to the campaign and its sources, not to a Drive version
@@ -1651,11 +1656,11 @@ export function MappingPanel({
     const suggestion = suggestions.get(piece);
     const aiProposed = Boolean(
       suggestion &&
-        !suggestion.outdated &&
-        !suggestion.rejected &&
-        !suggestion.failed &&
-        suggestion.source === "ai" &&
-        suggestion.order === order.row,
+      !suggestion.outdated &&
+      !suggestion.rejected &&
+      !suggestion.failed &&
+      suggestion.source === "ai" &&
+      suggestion.order === order.row,
     );
     const mode = choice.order === order.row ? choice.mode : undefined;
     const scope = choice.scope ?? "campaign";
@@ -2705,8 +2710,7 @@ export function MappingPanel({
                   <p>
                     Aparecen con el mismo nombre en más de una subcarpeta, pero
                     las imágenes no son iguales entre sí. QA Visual toma la más
-                    reciente automáticamente; conviene borrar la copia vieja en
-                    Drive para evitar confusiones.
+                    reciente automáticamente.
                   </p>
                   <ul className="qc-finding-lines">
                     {deploymentSummary.conflictingDuplicates
@@ -2717,9 +2721,7 @@ export function MappingPanel({
                             <b>{stem(dup.name)}</b>:{" "}
                             {dup.files
                               .map((f, idx) =>
-                                idx === 0
-                                  ? `${f.path} (más reciente)`
-                                  : f.path,
+                                idx === 0 ? `${f.path} (más reciente)` : f.path,
                               )
                               .join(" y ")}
                           </span>
@@ -3019,12 +3021,12 @@ export function MappingPanel({
     const suggestion = suggestions.get(problem.piece);
     const aiProposed = Boolean(
       order &&
-        suggestion &&
-        !suggestion.outdated &&
-        !suggestion.rejected &&
-        !suggestion.failed &&
-        suggestion.source === "ai" &&
-        suggestion.order === order.row,
+      suggestion &&
+      !suggestion.outdated &&
+      !suggestion.rejected &&
+      !suggestion.failed &&
+      suggestion.source === "ai" &&
+      suggestion.order === order.row,
     );
     if (order && choice?.order === order.row && choice.mode === "csv")
       return (
