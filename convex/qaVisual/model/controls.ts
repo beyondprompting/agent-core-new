@@ -158,6 +158,21 @@ function waived(control: VisualAssessment, options: ControlOptions) {
   );
 }
 
+const cleanSpellingSide = (value: string) =>
+  value
+    .trim()
+    .replace(/^[«»"'`]+|[«»"'`]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** True when a «written → correction» entry has the exact same text on both sides. */
+function isNoOpSpellingError(entry: string) {
+  const parts = entry.split(/\s*(?:→|->)\s*/);
+  if (parts.length !== 2) return false;
+  const [left, right] = parts.map(cleanSpellingSide);
+  return Boolean(left) && left === right;
+}
+
 /**
  * Writing control of every piece. There is no expected value: the model lists each error in
  * missingElements as «written → correction». A piece without text has nothing to check.
@@ -184,14 +199,21 @@ export function resolveSpellingControl(
     if (!control.observed.trim()) throw new Error("invalid_controls");
     return result("unverifiable", control.observed);
   }
-  const errors = control.missingElements
+  const rawErrors = control.missingElements
     .map((element) => element.trim())
     .filter(Boolean);
+  const errors = [...new Set(rawErrors.filter((e) => !isNoOpSpellingError(e)))];
   if (errors.length)
     return result(
       "fail",
       `Errores de escritura: ${errors.join("; ")}. ${control.observed}`.trim(),
     );
+  if (rawErrors.length) {
+    return result(
+      "pass",
+      "No se confirmaron errores de escritura en el texto legible.",
+    );
+  }
   if (!["pass", "fail"].includes(control.outcome) || !control.observed.trim())
     throw new Error("invalid_controls");
   return result(control.outcome, control.observed);

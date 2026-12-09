@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   compareVisibleValue,
+  resolveSpellingControl,
   resolveVisualControl,
   type VisualAssessment,
 } from "../convex/qaVisual/model/controls";
@@ -304,5 +305,34 @@ test("a price changed by the client on the previous version is not reported as w
       changeRequests: true,
     }).outcome,
     "fail",
+  );
+});
+
+test("resolveSpellingControl discards no-op «A → A» entries and keeps real spelling errors", () => {
+  const noOp = resolveSpellingControl(
+    assessment("SOLO EN CINES", {
+      outcome: "fail",
+      missingElements: ["SOLO EN CINES → SOLO EN CINES", "'SOLO EN CINES' -> 'SOLO EN CINES'"],
+      observed: "Texto confuso repetido.",
+    }),
+  );
+  assert.equal(noOp.outcome, "pass");
+  assert.match(noOp.observed, /No se confirmaron errores/);
+
+  const real = resolveSpellingControl(
+    assessment("PROMOCION", {
+      outcome: "fail",
+      missingElements: [
+        "SOLO EN CINES → SOLO EN CINES",
+        "PROMOCION → PROMOCIÓN",
+        "PROMOCION → PROMOCIÓN",
+      ],
+      observed: "Falta tilde en «PROMOCIÓN».",
+    }),
+  );
+  assert.equal(real.outcome, "fail");
+  assert.equal(
+    real.observed,
+    "Errores de escritura: PROMOCION → PROMOCIÓN. Falta tilde en «PROMOCIÓN».",
   );
 });
