@@ -145,8 +145,8 @@ export function AnalysisDialog({
             disabled={loading || busy}
             placeholder={
               rerun
-                ? "Contale a la IA qué está bien así, por ejemplo:\n• El precio sin el signo $ es correcto.\n• «LOCURA» va sin tilde: es el nombre del producto.\n• La fecha se agrega después; no la marques como faltante."
-                : "Por ejemplo:\n• No marques como error que «LOCURA» no lleve tilde: es el nombre del producto.\n• Aceptá el precio sin el signo $.\n• Revisá también que el logo esté arriba a la derecha."
+                ? "Contale a la IA qué está bien así, por ejemplo:\n• El precio sin el signo $ es correcto.\n• «FESTIN» va sin tilde a propósito en el diseño.\n• La fecha se agrega después; no la marques como faltante."
+                : "Por ejemplo:\n• No marques como error que «FESTIN» no lleve tilde: es una licencia de diseño.\n• Aceptá el precio sin el signo $.\n• Revisá también que el logo esté arriba a la derecha."
             }
             onChange={(event) => setText(event.target.value)}
           />

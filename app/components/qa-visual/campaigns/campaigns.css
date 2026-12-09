@@ -2686,6 +2686,10 @@ html.dark .qa-campaigns .qc-segmented button[aria-checked="true"] {
   flex-wrap: wrap;
   gap: 8px 12px;
 }
+.qa-campaigns .qc-cellpanel-actions .qc-segmented {
+  margin-bottom: 0;
+  align-items: center;
+}
 .qa-campaigns .qc-cellpanel-actions .qc-link-button {
   margin: 0;
 }
@@ -2774,6 +2778,14 @@ html.dark .qa-campaigns .qc-segmented button[aria-checked="true"] {
   position: absolute;
   z-index: 5;
   width: min(600px, calc(100% - 16px));
+}
+.qa-campaigns ::selection {
+  background: #dddafe;
+  color: #192237;
+}
+html.dark .qa-campaigns ::selection {
+  background: rgba(164, 154, 255, 0.35);
+  color: #fff;
 }
 .qa-campaigns .qc-cellpop .qc-cellpanel {
   max-width: none;
