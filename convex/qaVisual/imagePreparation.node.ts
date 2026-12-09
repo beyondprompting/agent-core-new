@@ -10,6 +10,7 @@ export async function ensureImageCopies(
   folderId: string,
   id: string,
   version: string,
+  contentHash?: string,
 ): Promise<Id<"qaVisualImageCopies">> {
   const token = randomUUID();
   {
@@ -23,7 +24,7 @@ export async function ensureImageCopies(
     const { copyId } = claim;
     const uploaded: Id<"_storage">[] = [];
     try {
-      const image = await prepareDriveImage(folderId, id, version);
+      const image = await prepareDriveImage(folderId, id, version, contentHash);
       const thumbnailId = await ctx.storage.store(new Blob([image.thumbnail], { type: "image/webp" }));
       uploaded.push(thumbnailId);
       const analysisId = await ctx.storage.store(new Blob([image.bytes], { type: "image/jpeg" }));

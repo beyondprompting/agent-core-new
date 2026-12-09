@@ -79,6 +79,8 @@ export const piece = query({
       requirements: item ? structuredRequirements(item.input) : [],
       issues: item?.input.issues ?? [],
       imageReady: Boolean(copy?.files),
+      imageError:
+        copy && !copy.files && copy.error && !copy.job ? copy.error : undefined,
       imageSnapshot: copy?.files?.snapshot,
       humanStatus: humanState(version, decision),
       decision: decision

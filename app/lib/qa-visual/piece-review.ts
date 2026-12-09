@@ -66,6 +66,12 @@ export function buildPieceReview({
         filename: data.file?.name ?? currentPiece.filename,
         image: data.imageReady ? media + "&variant=analysis" : "",
         thumbnail: data.imageReady ? media + "&variant=thumbnail" : undefined,
+        imageError: data.imageReady
+          ? undefined
+          : (data.imageError ??
+            (version === (currentPiece.currentVersion ?? 1)
+              ? currentPiece.imageError
+              : undefined)),
         originalImage: data.file
           ? "/workspace/qa-visual/media?" +
             new URLSearchParams({

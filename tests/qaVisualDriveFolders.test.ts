@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import JSZip from "jszip";
 import { folderMime, type DriveFile } from "../convex/qaVisual/driveClient";
@@ -11,6 +11,7 @@ import sharp from "sharp";
 import { authorizeMedia } from "../convex/qaVisual/drive";
 import { buildAssistantSystemPrompt } from "../convex/qaVisual/campaignAssistant";
 import { uploadNewVersion } from "../convex/qaVisual/pieceVersionUpload";
+import { prepareDriveImage } from "../convex/qaVisual/preview.node";
 import { qaAssistant } from "../convex/qaVisual/qaModels";
 
 const cells = {
@@ -594,4 +595,67 @@ test("uploadNewVersion validates format/permissions, patches Drive revision, del
   assert.equal(patchCount, 1);
   assert.equal(syncTriggered, 1);
   assert.ok(deleted.includes("s-ok"));
+});
+
+test("prepareDriveImage tolerates Drive version bumps when md5Checksum still matches", async (t) => {
+  await drive(t);
+  const pngBytes = await sharp({
+    create: { width: 32, height: 32, channels: 4, background: "#11aa44" },
+  })
+    .png()
+    .toBuffer();
+  const md5 = createHash("md5").update(pngBytes).digest("hex");
+
+  const meta: DriveFile = {
+    id: "piece-img-1",
+    name: "PIEZA_TEST.png",
+    mimeType: "image/png",
+    version: "5", // Drive bumped version asynchronously from "4" to "5"
+    md5Checksum: md5,
+    size: String(pngBytes.length),
+    parents: ["despliegue-folder"],
+  };
+
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://oauth2.googleapis.com/token")
+        return Response.json({ access_token: "test-token", expires_in: 3600 });
+      if (url.startsWith("https://www.googleapis.com/drive/v3/files/piece-img-1")) {
+        if (url.includes("alt=media")) {
+          return new Response(new Uint8Array(pngBytes), {
+            status: 200,
+            headers: { "Content-Type": "image/png" },
+          });
+        }
+        return Response.json(meta);
+      }
+      return fetch(input, init);
+    },
+  );
+
+  // Version bumped "4" -> "5" with matching MD5 succeeds.
+  const prepared = await prepareDriveImage(
+    "despliegue-folder",
+    "piece-img-1",
+    "4",
+    md5,
+  );
+  assert.equal(prepared.snapshot.width, 32);
+  assert.equal(prepared.snapshot.height, 32);
+  assert.equal(prepared.snapshot.format, "png");
+
+  // Version bumped "4" -> "5" with a different MD5 still rejects.
+  await assert.rejects(
+    () =>
+      prepareDriveImage(
+        "despliegue-folder",
+        "piece-img-1",
+        "4",
+        "00000000000000000000000000000000",
+      ),
+    /La pieza cambió o ya no está en DESPLIEGUE/,
+  );
 });

@@ -93,6 +93,7 @@ export const jobContext = internalQuery({
       folderId: data.deploymentFolderId,
       driveFileId: version.driveFileId,
       driveVersion: version.driveVersion,
+      contentHash: version.contentHash,
       imageReady: Boolean(copy?.files || review.assetId),
     };
   },

@@ -11,8 +11,16 @@ export const prepareOne = internalAction({
     folderId: v.string(),
     id: v.string(),
     version: v.string(),
+    contentHash: v.optional(v.string()),
   },
   handler: async (ctx, file): Promise<void> => {
-    await ensureImageCopies(ctx, file.campaign, file.folderId, file.id, file.version);
+    await ensureImageCopies(
+      ctx,
+      file.campaign,
+      file.folderId,
+      file.id,
+      file.version,
+      file.contentHash,
+    );
   },
 });

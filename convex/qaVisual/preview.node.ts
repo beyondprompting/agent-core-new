@@ -3,12 +3,23 @@ import sharp from "sharp";
 import { downloadDriveFile, getDriveFile, imageLimit, isInsideFolder } from "./driveClient";
 import { imageMime } from "./driveSource.node";
 
-export async function prepareDriveImage(folderId: string, id: string, version: string) {
+export async function prepareDriveImage(
+  folderId: string,
+  id: string,
+  version: string,
+  expectedMd5?: string,
+) {
   const file = await getDriveFile(id);
+  // Google Drive bumps `file.version` asynchronously after an upload (thumbnails, metadata)
+  // without changing the bytes; accept the file when its md5Checksum still matches.
+  const matchesContent =
+    Boolean(expectedMd5) &&
+    Boolean(file?.md5Checksum) &&
+    file!.md5Checksum === expectedMd5;
   if (
     !file ||
     file.trashed ||
-    file.version !== version ||
+    (file.version !== version && !matchesContent) ||
     !imageMime(file) ||
     !(await isInsideFolder(file, folderId))
   )

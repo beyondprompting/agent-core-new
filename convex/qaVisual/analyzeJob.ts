@@ -29,6 +29,7 @@ export const attempt = internalAction({
           job.folderId,
           job.driveFileId,
           job.driveVersion,
+          job.contentHash,
         );
         await ctx.runMutation(internal.qaVisual.runner.attachCopy, { reviewId, copyId });
       } catch (error) {

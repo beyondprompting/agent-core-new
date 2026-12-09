@@ -58,7 +58,13 @@ export const request = mutation({
 /** Enqueues one image job unless the copy is ready or a recent job is still running. */
 export async function enqueueImage(
   ctx: MutationCtx,
-  file: { campaign: string; folderId: string; id: string; version: string },
+  file: {
+    campaign: string;
+    folderId: string;
+    id: string;
+    version: string;
+    contentHash?: string;
+  },
   force = false,
 ) {
   const copy = await findImageCopy(ctx, file);
@@ -114,6 +120,7 @@ export const enqueuePage = internalMutation({
         folderId: current.snapshot.deploymentFolderId,
         id: file.driveId,
         version: file.driveVersion,
+        ...(file.contentHash ? { contentHash: file.contentHash } : {}),
       });
     const following = rows[PAGE]?.order;
     if (following !== undefined) {
@@ -179,6 +186,7 @@ export const retryImage = mutation({
         folderId: snapshot.deploymentFolderId,
         id: version.driveFileId,
         version: version.driveVersion,
+        ...(version.contentHash ? { contentHash: version.contentHash } : {}),
       },
       true,
     );
