@@ -2571,14 +2571,17 @@ export function MappingPanel({
         : "",
     ].filter(Boolean);
     return (
-      <li key={kind} className="qc-finding">
+      <li key={kind} className="qc-finding blocking">
         <span
           className={`qc-finding-count ${kind === "rename" ? "primary" : kind === "norow" ? "danger" : "warn"}`}
         >
           {n}
         </span>
         <div className="qc-finding-body">
-          <strong>{title}</strong>
+          <div className="qc-finding-title-row">
+            <strong>{title}</strong>
+            <span className="qc-finding-badge blocking">Bloqueante</span>
+          </div>
           <p>{detail}</p>
           {progress.length > 0 && (
             <p className="qc-finding-progress">{progress.join(" · ")}</p>
@@ -2679,24 +2682,31 @@ export function MappingPanel({
           )}
         </header>
         <ul className="qc-findings-list">
+          {kinds.map(finding)}
           {deploymentSummary &&
             deploymentSummary.conflictingDuplicates.length > 0 && (
               <li className="qc-finding warning">
-                <span className="qc-finding-count">
+                <span className="qc-finding-count warn">
                   {deploymentSummary.conflictingDuplicates.length}
                 </span>
                 <div className="qc-finding-body">
-                  <strong>
-                    {plural(
-                      deploymentSummary.conflictingDuplicates.length,
-                      "pieza está repetida con contenido distinto en más de una subcarpeta",
-                      "piezas están repetidas con contenido distinto en más de una subcarpeta",
-                    )}
-                  </strong>
+                  <div className="qc-finding-title-row">
+                    <strong>
+                      {plural(
+                        deploymentSummary.conflictingDuplicates.length,
+                        "pieza duplicada con contenido distinto en Drive",
+                        "piezas duplicadas con contenido distinto en Drive",
+                      )}
+                    </strong>
+                    <span className="qc-finding-badge warning">
+                      Advertencia · No bloquea
+                    </span>
+                  </div>
                   <p>
-                    En Drive hay dos versiones diferentes del mismo archivo.
-                    Para mapear usamos la más reciente, pero conviene borrar la
-                    copia vieja en Drive para no analizar la equivocada.
+                    Aparecen con el mismo nombre en más de una subcarpeta, pero
+                    las imágenes no son iguales entre sí. QA Visual toma la más
+                    reciente automáticamente; conviene borrar la copia vieja en
+                    Drive para evitar confusiones.
                   </p>
                   <ul className="qc-finding-lines">
                     {deploymentSummary.conflictingDuplicates
@@ -2729,7 +2739,6 @@ export function MappingPanel({
                 </div>
               </li>
             )}
-          {kinds.map(finding)}
           {deploymentSummary &&
             deploymentSummary.identicalDuplicates.length > 0 && (
               <li className="qc-finding info">
@@ -2737,17 +2746,57 @@ export function MappingPanel({
                   {deploymentSummary.identicalDuplicates.length}
                 </span>
                 <div className="qc-finding-body">
-                  <strong>
-                    {plural(
-                      deploymentSummary.identicalDuplicates.length,
-                      "archivo está copiado idéntico en más de una subcarpeta",
-                      "archivos están copiados idénticos en más de una subcarpeta",
-                    )}
-                  </strong>
+                  <div className="qc-finding-title-row">
+                    <strong>
+                      {plural(
+                        deploymentSummary.identicalDuplicates.length,
+                        "pieza duplicada idéntica en Drive",
+                        "piezas duplicadas idénticas en Drive",
+                      )}
+                    </strong>
+                    <span className="qc-finding-badge info">
+                      Informativo · No bloquea
+                    </span>
+                  </div>
                   <p>
-                    Como son copias exactamente iguales, QA Visual las unifica
-                    automáticamente para que cada pieza se analice una sola vez.
+                    {deploymentSummary.conflictingDuplicates.length > 0
+                      ? "Son piezas aparte de las repetidas con contenido distinto. "
+                      : ""}
+                    Están copiadas en más de una subcarpeta pero son exactamente
+                    la misma imagen (100 % iguales). QA Visual las unifica
+                    automáticamente para analizar cada pieza una sola vez.
                   </p>
+                  <details className="qc-finding-details">
+                    <summary>
+                      Ver{" "}
+                      {plural(
+                        deploymentSummary.identicalDuplicates.length,
+                        "la pieza idéntica",
+                        "las piezas idénticas",
+                      )}
+                    </summary>
+                    <ul className="qc-finding-lines">
+                      {deploymentSummary.identicalDuplicates
+                        .slice(0, 10)
+                        .map((dup) => (
+                          <li key={dup.name}>
+                            <span>
+                              <b>{stem(dup.name)}</b>: {dup.paths.join(" y ")}
+                            </span>
+                          </li>
+                        ))}
+                      {deploymentSummary.identicalDuplicates.length > 10 && (
+                        <li className="qc-finding-more">
+                          y{" "}
+                          {plural(
+                            deploymentSummary.identicalDuplicates.length - 10,
+                            "pieza más",
+                            "piezas más",
+                          )}
+                        </li>
+                      )}
+                    </ul>
+                  </details>
                 </div>
               </li>
             )}
@@ -2755,17 +2804,22 @@ export function MappingPanel({
             <li className="qc-finding info">
               <span className="qc-finding-count">{orphans}</span>
               <div className="qc-finding-body">
-                <strong>
-                  {plural(
-                    orphans,
-                    "fila del CSV no es de ninguna pieza",
-                    "filas del CSV no son de ninguna pieza",
-                  )}
-                </strong>
+                <div className="qc-finding-title-row">
+                  <strong>
+                    {plural(
+                      orphans,
+                      "fila del CSV no corresponde a ninguna pieza",
+                      "filas del CSV no corresponden a ninguna pieza",
+                    )}
+                  </strong>
+                  <span className="qc-finding-badge info">
+                    Informativo · No bloquea
+                  </span>
+                </div>
                 <p>
                   {withoutRow
                     ? "Suelen ser las filas de las piezas cuyo nombre está escrito distinto: se resuelven al corregirlos. Las que queden pueden ser una pieza que falta en la carpeta o una fila de más."
-                    : "Puede faltar una pieza en la carpeta o sobrar una fila en el CSV. Es un aviso: no bloquea el análisis."}
+                    : "Puede faltar una pieza en la carpeta de Drive o sobrar una fila en el CSV. No impide abrir el editor ni analizar las piezas."}
                 </p>
               </div>
               <div className="qc-finding-actions">
