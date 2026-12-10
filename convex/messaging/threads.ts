@@ -29,7 +29,8 @@ export const getMyThreads = query({
   args: { paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
-    if (userId === null) {
+    // Delivery users and external piece reviewers have no brief chat: no threads to list.
+    if (userId === null || !(await canUseTaskWorkspace(ctx, userId))) {
       return {
         page: [],
         isDone: true,
@@ -54,7 +55,7 @@ export const searchMyThreads = query({
     const userId = await getAuthUserId(ctx);
     const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase().trim();
     const term = normalize(search);
-    if (!userId || !term) return [];
+    if (!userId || !term || !(await canUseTaskWorkspace(ctx, userId))) return [];
 
     const threads = await ctx.db
       .query("chatThreads")

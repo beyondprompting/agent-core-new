@@ -1,15 +1,20 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useMutation, usePaginatedQuery } from "convex/react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { useRouter } from "next/navigation";
 import { WorkspaceLayout } from "@/app/components/WorkspaceLayout";
 import { api } from "@/convex/_generated/api";
 
 export function QaWorkspace({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const access = useQuery(api.data.userAccess.viewerAccessProfile);
+  // Delivery users have no brief chat: their conversations are never loaded.
+  const canUseChat = access?.isAuthenticated === true && access.canUseChat === true;
   const { results: threads, status, loadMore } = usePaginatedQuery(
-    api.messaging.threads.getMyThreads, {}, { initialNumItems: 20 },
+    api.messaging.threads.getMyThreads,
+    canUseChat ? {} : "skip",
+    { initialNumItems: 20 },
   );
   const createThread = useMutation(api.messaging.threads.createThread);
 

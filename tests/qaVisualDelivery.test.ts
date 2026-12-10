@@ -375,3 +375,21 @@ test("before registering, the folder of another client's campaign cannot be chec
     ._handler(ctx, { folderUrl });
   assert.match(reviewed.error ?? "", /ya está registrada/);
 });
+
+test("restricted roles get no conversations; everyone else keeps theirs", async () => {
+  const s = await setup();
+  await s.t.run(async (ctx) => {
+    const workspaceId = await ctx.db.insert("workspaces", { ownerId: s.delivery, createdAt: 1 });
+    for (const userId of [s.delivery, s.regular])
+      await ctx.db.insert("chatThreads", {
+        threadId: `thread-${userId}`, userId, workspaceId, title: "Brief viejo", createdAt: 1, updatedAt: 1,
+      });
+  });
+  const threads = (userId: Id<"users">) =>
+    s.as(userId).query(api.messaging.threads.getMyThreads, { paginationOpts: { cursor: null, numItems: 20 } });
+  assert.equal((await threads(s.delivery)).page.length, 0);
+  assert.equal((await threads(s.pieceReviewer)).page.length, 0);
+  assert.equal((await threads(s.regular)).page.length, 1);
+  assert.deepEqual(await s.as(s.delivery).query(api.messaging.threads.searchMyThreads, { search: "brief" }), []);
+  assert.equal((await s.as(s.regular).query(api.messaging.threads.searchMyThreads, { search: "brief" })).length, 1);
+});
