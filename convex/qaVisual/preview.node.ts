@@ -35,9 +35,10 @@ export async function prepareDriveImage(
       .flatten({ background: "#ffffff" })
       .jpeg({ quality })
       .toBuffer();
-  let bytes = await render(1800, 88);
-  if (bytes.length > 700_000) bytes = await render(1400, 76);
-  if (bytes.length > 750_000) throw new Error("La vista de análisis supera el tamaño admitido.");
+  let bytes = await render(2000, 92);
+  if (bytes.length > 900_000) bytes = await render(1800, 86);
+  if (bytes.length > 950_000) bytes = await render(1400, 78);
+  if (bytes.length > 1_000_000) throw new Error("La vista de análisis supera el tamaño admitido.");
   const thumbnail = await image.clone().rotate()
     .resize({ width: 192, height: 192, fit: "inside", withoutEnlargement: true })
     .webp({ quality: 75 })

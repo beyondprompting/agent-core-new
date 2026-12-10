@@ -178,6 +178,7 @@ export async function analyzeReview(
       const result = await generateText({
         model: config.model,
         output: Output.object({ schema: responseSchema }),
+        ...(provider === "gemini" ? { temperature: 0.2 } : {}),
         maxRetries: 0,
         providerOptions:
           provider === "openai"

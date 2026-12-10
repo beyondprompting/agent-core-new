@@ -15,7 +15,7 @@ export const qaGemini: LLMConfig = {
   provider: "gemini",
   model: google(geminiModelId),
   modelId: geminiModelId,
-  providerOptions: { google: { thinkingConfig: { thinkingLevel: "low" } } },
+  providerOptions: { google: { thinkingConfig: { thinkingLevel: "medium" } } },
 };
 
 export const qaOpenAI: LLMConfig = {
