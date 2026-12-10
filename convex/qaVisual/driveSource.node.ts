@@ -844,7 +844,7 @@ export async function inspectDriveFolder(
   };
 }
 
-function parseFolderUrl(url: string) {
+export function parseFolderUrl(url: string) {
   let id: string | undefined;
   try {
     if (url.length > 2048) throw new Error();

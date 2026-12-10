@@ -11,7 +11,7 @@ export const setInternalUserRoles = mutation({
   args: {
     targetUserId: v.id("users"),
     // super_admin can only be set directly in the database.
-    platformRole: v.optional(v.union(v.literal("user"), v.literal("admin"))),
+    platformRole: v.optional(v.union(v.literal("user"), v.literal("admin"), v.literal("delivery"))),
     workRole: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -21,7 +21,7 @@ export const setInternalUserRoles = mutation({
       throw new Error("Un usuario externo nunca puede tener un rol de administración de la plataforma.");
     }
     const current = await ctx.db.query("userAccessProfiles").withIndex("by_user", q => q.eq("userId", args.targetUserId)).unique();
-    if (args.platformRole !== undefined && args.platformRole !== "user" && args.platformRole !== "admin") {
+    if (args.platformRole !== undefined && args.platformRole !== "user" && args.platformRole !== "admin" && args.platformRole !== "delivery") {
       throw new Error("Super admin solo puede asignarse desde la base de datos.");
     }
     if (current?.platformRole === "super_admin" && args.platformRole !== undefined) {

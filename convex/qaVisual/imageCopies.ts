@@ -6,7 +6,7 @@ import {
   type QueryCtx,
 } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
-import { requireQaAdmin } from "./access";
+import { requireQaViewer, visibleCampaign } from "./access";
 import { snapshot } from "./validators";
 
 export const imageVariant = v.union(
@@ -136,9 +136,9 @@ export const mediaStorage = internalQuery({
     variant: v.union(v.literal("thumbnail"), v.literal("analysis")),
   },
   handler: async (ctx, { campaignId, id, version, variant }) => {
-    await requireQaAdmin(ctx);
+    const viewer = await requireQaViewer(ctx);
     const normalized = ctx.db.normalizeId("qaVisualCampaigns", campaignId);
-    const campaign = normalized && (await ctx.db.get(normalized));
+    const campaign = normalized && visibleCampaign(viewer, await ctx.db.get(normalized));
     if (!campaign || campaign.status !== "active" || !publishedId(campaign))
       return null;
     const snapshotId = publishedId(campaign)!;
@@ -184,8 +184,8 @@ export const versionMedia = internalQuery({
     variant: imageVariant,
   },
   handler: async (ctx, args) => {
-    await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(args.campaignId),
+    const viewer = await requireQaViewer(ctx);
+    const campaign = visibleCampaign(viewer, await ctx.db.get(args.campaignId)),
       version = await ctx.db.get(args.pieceVersionId);
     if (
       !campaign ||

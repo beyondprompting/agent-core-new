@@ -11,7 +11,7 @@ import {
   ANALYSIS_POLICY_VERSION,
   structuredRequirements,
 } from "./model/contracts";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import {
@@ -22,7 +22,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "../_generated/server";
-import { requireQaAdmin } from "./access";
+import { qaCampaign, requireQaUser } from "./access";
 import { findImageCopy } from "./imageCopies";
 import { queueImageWarmup } from "./imageWarmup";
 import { campaignPiece, rule } from "./validators";
@@ -88,7 +88,12 @@ export async function queueOrDeferSync(
 export const refresh = mutation({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }): Promise<void> => {
-    const user = await requireQaAdmin(ctx);
+    const { user, campaign } = await qaCampaign(ctx, campaignId);
+    if (!campaign)
+      throw new ConvexError({
+        code: "campaign_unavailable",
+        message: "La campaña ya no está disponible.",
+      });
     await queueSync(ctx, campaignId, false, user);
   },
 });
@@ -248,9 +253,10 @@ export const fail = internalMutation({
 export const viewer = query({
   args: { campaignId: v.string() },
   handler: async (ctx, { campaignId }) => {
-    await requireQaAdmin(ctx);
     const id = ctx.db.normalizeId("qaVisualCampaigns", campaignId);
-    const campaign = id && (await ctx.db.get(id));
+    const campaign = id
+      ? (await qaCampaign(ctx, id)).campaign
+      : (await requireQaUser(ctx), null);
     if (!campaign || campaign.status !== "active") return null;
 
     const importing = campaign.activeImportId

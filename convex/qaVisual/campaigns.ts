@@ -7,9 +7,20 @@ import {
   internalQuery,
   mutation,
   query,
+  type QueryCtx,
 } from "../_generated/server";
 import { queueSync, syncIsRunning } from "./campaignSnapshots";
-import { requireCampaign, requireQaAdmin } from "./access";
+import {
+  campaignInScope,
+  clientInScope,
+  qaCampaign,
+  requireCampaign,
+  requireQaUser,
+  requireQaViewer,
+  type QaScope,
+  type QaViewer,
+} from "./access";
+import type { Id } from "../_generated/dataModel";
 import { isCurrentReview } from "./model/verdict";
 import { pieceClientStatus } from "./clientReview";
 import { clearCampaignReviews } from "./mappingReviews";
@@ -25,22 +36,77 @@ const sourceSelection = v.object({
   editablesFolderId: v.optional(v.string()),
   deploymentFolderId: v.optional(v.string()),
 });
+/** Client (and optionally brand) of a campaign: chosen when it is created, it never changes. */
+export const campaignClient = v.object({
+  clientId: v.id("corClients"),
+  brandId: v.optional(v.id("clientBrands")),
+});
+
+/** Validates a client chosen for a new campaign: it exists, the brand is its own, in scope. */
+async function chosenClient(
+  ctx: QueryCtx,
+  viewer: QaViewer,
+  client: { clientId: Id<"corClients">; brandId?: Id<"clientBrands"> },
+) {
+  if (!(await ctx.db.get(client.clientId)))
+    throw new ConvexError("Elegí un cliente válido.");
+  if (client.brandId) {
+    const brand = await ctx.db.get(client.brandId);
+    if (brand?.clientId !== client.clientId)
+      throw new ConvexError("La marca no pertenece a ese cliente.");
+  }
+  if (!clientInScope(viewer.scope, client))
+    throw new ConvexError(
+      "No tenés acceso a ese cliente o marca. Elegí uno de tus clientes asignados.",
+    );
+  return {
+    clientId: client.clientId,
+    ...(client.brandId ? { brandId: client.brandId } : {}),
+  };
+}
+
 const campaignStatus = v.union(
   v.literal("active"),
   v.literal("archived"),
   v.literal("trashed"),
 );
 
+/**
+ * Restricts a campaigns query to the viewer's clients (Delivery). `null` scope = no filter.
+ * A brand assignment only covers campaigns of that brand, never the whole client.
+ */
+function inScopeFilter(scope: Exclude<QaScope, null>) {
+  const clients = [...scope.clients];
+  const brands = [...scope.brands].map((key) => key.split(":"));
+  return (q: any) =>
+    q.or(
+      ...clients.map((clientId) => q.eq(q.field("client.clientId"), clientId)),
+      ...brands.map(([clientId, brandId]) =>
+        q.and(
+          q.eq(q.field("client.clientId"), clientId),
+          q.eq(q.field("client.brandId"), brandId),
+        ),
+      ),
+    );
+}
+const emptyScope = (scope: QaScope) =>
+  scope !== null && scope.clients.size === 0 && scope.brands.size === 0;
+
 /** Lightweight, paginated cards. Piece totals have independent subscriptions. */
 export const list = query({
   args: { status: campaignStatus, paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
-    await requireQaAdmin(ctx);
-    const result = await ctx.db
+    const { scope } = await requireQaViewer(ctx);
+    if (emptyScope(scope))
+      return { page: [], isDone: true, continueCursor: "" };
+    const ordered = ctx.db
       .query("qaVisualCampaigns")
       .withIndex("by_status", (q) => q.eq("status", args.status))
-      .order("desc")
-      .paginate(args.paginationOpts);
+      .order("desc");
+    const result = await (scope
+      ? ordered.filter(inScopeFilter(scope))
+      : ordered
+    ).paginate(args.paginationOpts);
     return {
       ...result,
       page: await Promise.all(
@@ -118,12 +184,16 @@ export const list = query({
 export const counts = query({
   args: {},
   handler: async (ctx) => {
-    await requireQaAdmin(ctx);
+    const { scope } = await requireQaViewer(ctx);
     const count = async (status: "active" | "archived" | "trashed") => {
-      const rows = await ctx.db
+      if (emptyScope(scope)) return { value: 0, more: false };
+      const byStatus = ctx.db
         .query("qaVisualCampaigns")
-        .withIndex("by_status", (q) => q.eq("status", status))
-        .take(1001);
+        .withIndex("by_status", (q) => q.eq("status", status));
+      const rows = await (scope
+        ? byStatus.filter(inScopeFilter(scope))
+        : byStatus
+      ).take(1001);
       return { value: Math.min(rows.length, 1000), more: rows.length > 1000 };
     };
     return {
@@ -142,8 +212,7 @@ export const pieceSummaries = query({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, { campaignId, paginationOpts }) => {
-    await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(campaignId);
+    const { campaign } = await qaCampaign(ctx, campaignId);
     if (!campaign) throw new ConvexError("La campaña ya no está disponible.");
     const result = await ctx.db
       .query("qaVisualPieces")
@@ -211,7 +280,7 @@ export const pieceSummaries = query({
 export const serviceAccount = query({
   args: {},
   handler: async (ctx) => {
-    await requireQaAdmin(ctx);
+    await requireQaUser(ctx);
     try {
       const account = JSON.parse(
         process.env.QA_VISUAL_GOOGLE_SERVICE_ACCOUNT_JSON ?? "",
@@ -228,11 +297,29 @@ export const serviceAccount = query({
 export const getActive = internalQuery({
   args: { campaignId: v.string() },
   handler: async (ctx, { campaignId }) => {
-    await requireQaAdmin(ctx);
     const id = ctx.db.normalizeId("qaVisualCampaigns", campaignId);
-    if (!id) return null;
-    const campaign = await ctx.db.get(id);
+    if (!id) {
+      await requireQaUser(ctx);
+      return null;
+    }
+    const { campaign } = await qaCampaign(ctx, id);
     return campaign?.status === "active" ? campaign : null;
+  },
+});
+
+/**
+ * Before registering, a folder can be checked or its CSV corrected only if it is not the
+ * folder of a campaign the user cannot see (another client's).
+ */
+export const folderAvailable = internalQuery({
+  args: { driveFolderId: v.string() },
+  handler: async (ctx, { driveFolderId }) => {
+    const viewer = await requireQaViewer(ctx);
+    const existing = await ctx.db
+      .query("qaVisualCampaigns")
+      .withIndex("by_drive_folder", (q) => q.eq("driveFolderId", driveFolderId))
+      .first();
+    return !existing || campaignInScope(viewer, existing);
   },
 });
 
@@ -240,10 +327,12 @@ export const getActive = internalQuery({
 export const getEditable = internalQuery({
   args: { campaignId: v.string() },
   handler: async (ctx, { campaignId }) => {
-    await requireQaAdmin(ctx);
     const id = ctx.db.normalizeId("qaVisualCampaigns", campaignId);
-    if (!id) return null;
-    const campaign = await ctx.db.get(id);
+    if (!id) {
+      await requireQaUser(ctx);
+      return null;
+    }
+    const { campaign } = await qaCampaign(ctx, id);
     return campaign && campaign.status !== "archived" ? campaign : null;
   },
 });
@@ -260,19 +349,27 @@ export const saveDraft = internalMutation({
     reviewKey: v.string(),
     sourceSelection: v.optional(sourceSelection),
     replaceTrashed: v.optional(v.boolean()),
+    client: v.optional(campaignClient),
   },
-  handler: async (ctx, { replaceTrashed, ...args }) => {
-    const createdBy = await requireQaAdmin(ctx);
+  handler: async (ctx, { replaceTrashed, client, ...args }) => {
+    const viewer = await requireQaViewer(ctx);
+    const createdBy = viewer.userId;
+    const chosen = client ? await chosenClient(ctx, viewer, client) : null;
     const existing = await ctx.db
       .query("qaVisualCampaigns")
       .withIndex("by_drive_folder", (q) =>
         q.eq("driveFolderId", args.driveFolderId),
       )
       .unique();
+    // A campaign of a client the user cannot see is reported as registered, without details.
+    if (existing && !campaignInScope(viewer, existing))
+      return { status: "existing" as const, campaignId: existing._id };
     if (existing?.status === "draft") {
+      // The campaign is not created yet: the client chosen now replaces the draft's.
       await ctx.db.patch(existing._id, {
         name: args.name,
         sourceSelection: args.sourceSelection,
+        ...(chosen ? { client: chosen } : {}),
       });
       return { status: "draft" as const, campaignId: existing._id };
     }
@@ -291,6 +388,7 @@ export const saveDraft = internalMutation({
         trashedAt: existing.trashedAt,
       };
     }
+    if (!chosen) throw new ConvexError("Elegí el cliente de la campaña.");
     // Ensure reviewKey is unique even if a previous campaign for this folder is still purging.
     let reviewKey = args.reviewKey;
     const keyConflict = await ctx.db
@@ -305,6 +403,7 @@ export const saveDraft = internalMutation({
       reviewKey,
       status: "draft",
       createdBy,
+      client: chosen,
     });
     return { status: "draft" as const, campaignId };
   },
@@ -316,10 +415,11 @@ export const activate = internalMutation({
     campaignId: v.id("qaVisualCampaigns"),
     name: v.string(),
     sourceSelection,
+    // Only for a draft saved before the client was required (it has none yet).
+    client: v.optional(campaignClient),
   },
-  handler: async (ctx, { campaignId, name, sourceSelection }) => {
-    await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(campaignId);
+  handler: async (ctx, { campaignId, name, sourceSelection, client }) => {
+    const { viewer, campaign } = await qaCampaign(ctx, campaignId);
     if (campaign?.status !== "draft")
       return {
         status:
@@ -327,9 +427,18 @@ export const activate = internalMutation({
             ? ("existing" as const)
             : ("missing" as const),
       };
+    // Every campaign belongs to a client; it is fixed from here on.
+    const owner =
+      campaign.client ?? (client ? await chosenClient(ctx, viewer, client) : null);
+    if (!owner) return { status: "needsClient" as const };
     await clearCampaignReviews(ctx, campaignId);
     // The choices and the answers of Gemini stay for «Resolver mapeo» of the campaign.
-    await ctx.db.patch(campaignId, { status: "active", name, sourceSelection });
+    await ctx.db.patch(campaignId, {
+      status: "active",
+      name,
+      sourceSelection,
+      client: owner,
+    });
     await queueSync(ctx, campaignId);
     return { status: "created" as const };
   },
@@ -339,18 +448,24 @@ export const activate = internalMutation({
 export const drafts = query({
   args: {},
   handler: async (ctx) => {
-    await requireQaAdmin(ctx);
-    const rows = await ctx.db
+    const { scope } = await requireQaViewer(ctx);
+    if (emptyScope(scope)) return [];
+    const drafts = ctx.db
       .query("qaVisualCampaigns")
       .withIndex("by_status", (q) => q.eq("status", "draft"))
-      .order("desc")
-      .take(50);
+      .order("desc");
+    const rows = await (scope
+      ? drafts.filter(inScopeFilter(scope))
+      : drafts
+    ).take(50);
     return rows.map((campaign) => ({
       _id: campaign._id,
       name: campaign.name,
       createdAt: campaign._creationTime,
       folderUrl: `https://drive.google.com/drive/folders/${campaign.driveFolderId}`,
       sourceSelection: campaign.sourceSelection ?? {},
+      // Drafts saved before the client was required still need one to be created.
+      hasClient: Boolean(campaign.client),
     }));
   },
 });
@@ -363,8 +478,7 @@ export const drafts = query({
 export const discardDraft = mutation({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(campaignId);
+    const { campaign } = await qaCampaign(ctx, campaignId);
     if (campaign?.status !== "draft")
       throw new ConvexError(
         "Solo se puede descartar una campaña sin terminar.",
@@ -432,5 +546,52 @@ export const setAnalysisInstructions = mutation({
       analysisInstructionsUpdatedAt: Date.now(),
       analysisInstructionsUpdatedBy: user,
     });
+  },
+});
+
+/**
+ * Clients the user can create a campaign for: every client for super_admin, the assigned
+ * ones for Delivery. `wholeClient: false` means only some brands are assigned, so a brand is
+ * required (see `clientBrands`).
+ */
+export const clientOptions = query({
+  args: {},
+  handler: async (ctx) => {
+    const { scope } = await requireQaViewer(ctx);
+    if (!scope) {
+      const rows = await ctx.db.query("corClients").withIndex("by_name").take(500);
+      return rows.map((c) => ({ id: c._id, name: c.name, wholeClient: true }));
+    }
+    const ids = new Set<string>([
+      ...scope.clients,
+      ...[...scope.brands].map((key) => key.split(":")[0]),
+    ]);
+    const clients = [];
+    for (const id of ids) {
+      const client = await ctx.db.get(id as Id<"corClients">);
+      if (client)
+        clients.push({
+          id: client._id,
+          name: client.name,
+          wholeClient: scope.clients.has(id),
+        });
+    }
+    return clients.sort((a, b) => a.name.localeCompare(b.name, "es"));
+  },
+});
+
+/** Brands of a client the user can choose for a new campaign. */
+export const clientBrands = query({
+  args: { clientId: v.id("corClients") },
+  handler: async (ctx, { clientId }) => {
+    const { scope } = await requireQaViewer(ctx);
+    const rows = await ctx.db
+      .query("clientBrands")
+      .withIndex("by_client", (q) => q.eq("clientId", clientId))
+      .take(200);
+    return rows
+      .filter((b) => clientInScope(scope, { clientId, brandId: b._id }))
+      .map((b) => ({ id: b._id, name: b.name }))
+      .sort((a, b) => a.name.localeCompare(b.name, "es"));
   },
 });

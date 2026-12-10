@@ -35,6 +35,7 @@ import {
   type SourceSelection,
 } from "./FolderChecklist";
 import { MappingPanel, MappingSummary } from "./MappingPanel";
+import { ClientPicker, chosenClient, type ClientChoice } from "./ClientPicker";
 
 type Step = "link" | "sources" | "pieces";
 export type CampaignDraft = FunctionReturnType<
@@ -96,6 +97,16 @@ export function CampaignForm({
     api.qaVisual.campaignLifecycle.unarchive,
   );
   const account = useQuery(api.qaVisual.campaigns.serviceAccount, {});
+  // Every new campaign belongs to a client, chosen in the first step. Drafts saved before
+  // this rule get it before being created.
+  const needsClient = !campaign && (!draft || !draft.hasClient);
+  const clientOptions = useQuery(
+    api.qaVisual.campaigns.clientOptions,
+    needsClient ? {} : "skip",
+  );
+  const [clientChoice, setClientChoice] = useState<ClientChoice>({});
+  const client = needsClient ? chosenClient(clientChoice, clientOptions) : undefined;
+  const clientMissing = needsClient && !client;
   const [url, setUrl] = useState(campaign?.folderUrl ?? draft?.folderUrl ?? "");
   const [selection, setSelection] = useState<SourceSelection>(
     campaign?.sourceSelection ?? draft?.sourceSelection ?? {},
@@ -197,6 +208,10 @@ export function CampaignForm({
     { background = false } = {},
   ) {
     if ((!background && submitting.current) || !url.trim()) return;
+    if (!background && step === "link" && clientMissing) {
+      setError("Elegí el cliente de la campaña.");
+      return;
+    }
     const request = ++requests.current;
     if (background) setChecking(true);
     else {
@@ -238,6 +253,10 @@ export function CampaignForm({
       setStep("pieces");
       return;
     }
+    if (!draftId && clientMissing) {
+      setError("Elegí el cliente de la campaña.");
+      return;
+    }
     submitting.current = true;
     setPending("draft");
     setError("");
@@ -246,6 +265,7 @@ export function CampaignForm({
       const result = await startDraft({
         folderUrl: url.trim(),
         ...(replaceTrashed ? { replaceTrashed: true } : {}),
+        ...(client ? { client } : {}),
         ...selection,
       });
       if ("error" in result) {
@@ -326,7 +346,15 @@ export function CampaignForm({
           }
         } else onCreated(campaign.name);
       } else if (draftId) {
-        const result = await add({ campaignId: draftId, ...selection });
+        if (clientMissing) {
+          setError("Elegí el cliente de la campaña.");
+          return;
+        }
+        const result = await add({
+          campaignId: draftId,
+          ...(client ? { client } : {}),
+          ...selection,
+        });
         if ("error" in result) {
           setError(result.error);
           if (result.inspection) {
@@ -534,6 +562,17 @@ export function CampaignForm({
           {step === "link" && (
             <div className="qc-link-step">
               <div>
+                <div className="qc-client-step">
+                  <ClientPicker
+                    options={clientOptions}
+                    value={clientChoice}
+                    onChange={(next) => {
+                      setClientChoice(next);
+                      setError("");
+                    }}
+                    disabled={Boolean(pending)}
+                  />
+                </div>
                 <label className="qc-label" htmlFor="qa-drive-folder">
                   Enlace de la carpeta de Drive
                 </label>
@@ -603,6 +642,20 @@ export function CampaignForm({
                   pidas.
                 </p>
               </aside>
+            </div>
+          )}
+
+          {draft && !draft.hasClient && step !== "link" && (
+            <div className="qc-client-step">
+              <ClientPicker
+                options={clientOptions}
+                value={clientChoice}
+                onChange={(next) => {
+                  setClientChoice(next);
+                  setError("");
+                }}
+                disabled={Boolean(pending)}
+              />
             </div>
           )}
 
@@ -900,6 +953,7 @@ export function CampaignForm({
                 mappingBusy ||
                 (checking && step === "pieces") ||
                 !url.trim() ||
+                (step === "link" && clientMissing) ||
                 (step === "sources" && !ready) ||
                 (step === "pieces" &&
                   !(campaign && updating) &&

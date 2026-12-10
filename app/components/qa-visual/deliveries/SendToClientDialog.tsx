@@ -112,6 +112,8 @@ function ClientConfig({
     clientId ? { campaignId, clientId: clientId as Id<"corClients"> } : "skip",
   );
   const sameClient = clientId === settings.client?.id;
+  // The client is chosen when the campaign is created and cannot be changed here.
+  const clientFixed = Boolean(settings.client);
   async function save() {
     if (!clientId) return setError("Elegí el cliente de la campaña.");
     setSaving(true);
@@ -142,7 +144,10 @@ function ClientConfig({
             <span className="qa-config-icon"><Building2 size={15} /></span>
             <div>
               <h3>Cliente y marca</h3>
-              <p>Solo acceden las personas del cliente asignadas a esta marca.</p>
+              <p>
+                Solo acceden las personas del cliente asignadas a esta marca.
+                {clientFixed && " Se eligió al crear la campaña y no se puede cambiar."}
+              </p>
             </div>
           </header>
           <div className="qa-config-grid">
@@ -150,13 +155,17 @@ function ClientConfig({
               <span>Cliente</span>
               <select
                 value={clientId}
+                disabled={clientFixed}
                 onChange={(e) => {
                   setClientId(e.target.value);
                   setBrandId("");
                 }}
               >
                 <option value="">Elegir un cliente…</option>
-                {settings.clients.map((c) => (
+                {(settings.client && !settings.clients.some((c) => c.id === settings.client!.id)
+                  ? [{ id: settings.client.id, name: settings.client.name }, ...settings.clients]
+                  : settings.clients
+                ).map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
@@ -165,7 +174,7 @@ function ClientConfig({
             </label>
             <label className="qa-field">
               <span>Marca <small>· opcional</small></span>
-              <select value={brandId} onChange={(e) => setBrandId(e.target.value)} disabled={!clientId}>
+              <select value={brandId} onChange={(e) => setBrandId(e.target.value)} disabled={!clientId || clientFixed}>
                 <option value="">Todo el cliente</option>
                 {(brands ?? []).map((b) => (
                   <option key={b.id} value={b.id}>

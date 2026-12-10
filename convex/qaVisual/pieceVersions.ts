@@ -1,13 +1,13 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation } from "../_generated/server";
-import { requireQaAdmin } from "./access";
+import { requireQaUser, requireQaViewer, visibleCampaign } from "./access";
 import { queueOrDeferSync } from "./campaignSnapshots";
 
 /** Generates a short-lived Convex Storage upload URL for uploading a corrected piece image. */
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
-    await requireQaAdmin(ctx);
+    await requireQaUser(ctx);
     return ctx.storage.generateUploadUrl();
   },
 });
@@ -16,14 +16,14 @@ export const generateUploadUrl = mutation({
 export const uploadTarget = internalQuery({
   args: { pieceId: v.id("qaVisualPieces") },
   handler: async (ctx, { pieceId }) => {
-    await requireQaAdmin(ctx);
+    const viewer = await requireQaViewer(ctx);
     const piece = await ctx.db.get(pieceId);
     if (!piece || piece.status === "staged" || !piece.currentVersionId) {
       return null;
     }
     const version = await ctx.db.get(piece.currentVersionId);
     if (!version || version.status === "staged") return null;
-    const campaign = await ctx.db.get(piece.campaignId);
+    const campaign = visibleCampaign(viewer, await ctx.db.get(piece.campaignId));
     if (!campaign || campaign.status !== "active") return null;
     return {
       campaignId: campaign._id,
@@ -41,13 +41,15 @@ export const uploadTarget = internalQuery({
 export const restoreTarget = internalQuery({
   args: { pieceVersionId: v.id("qaVisualPieceVersions") },
   handler: async (ctx, { pieceVersionId }) => {
-    await requireQaAdmin(ctx);
+    const viewer = await requireQaViewer(ctx);
     const targetVersion = await ctx.db.get(pieceVersionId);
     if (!targetVersion || targetVersion.status === "staged") return null;
     const piece = await ctx.db.get(targetVersion.pieceId);
     if (!piece || piece.status === "staged" || !piece.currentVersionId) {
       return null;
     }
+    // A piece of another client's campaign behaves as a missing one.
+    if (!visibleCampaign(viewer, await ctx.db.get(piece.campaignId))) return null;
     if (piece.currentVersionId === targetVersion._id) {
       return { alreadyCurrent: true as const };
     }
@@ -56,7 +58,7 @@ export const restoreTarget = internalQuery({
     if (currentVersion.driveFileId !== targetVersion.driveFileId) {
       return { differentDriveFile: true as const };
     }
-    const campaign = await ctx.db.get(piece.campaignId);
+    const campaign = visibleCampaign(viewer, await ctx.db.get(piece.campaignId));
     if (!campaign || campaign.status !== "active") return null;
     return {
       alreadyCurrent: false as const,

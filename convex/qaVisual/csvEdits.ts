@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation } from "../_generated/server";
-import { requireQaAdmin } from "./access";
+import { qaCampaign, requireQaUser } from "./access";
 import { queueOrDeferSync } from "./campaignSnapshots";
 
 export const csvEdit = v.object({
@@ -37,7 +37,13 @@ export const record = internalMutation({
     model: v.optional(v.string()),
   },
   handler: async (ctx, { edits, campaignId, ...args }) => {
-    const user = await requireQaAdmin(ctx);
+    // Before registering there is no campaign yet; a campaign must be the user's.
+    const user = campaignId
+      ? await qaCampaign(ctx, campaignId).then(({ user, campaign }) => {
+          if (!campaign) throw new Error("La campaña ya no está disponible.");
+          return user;
+        })
+      : await requireQaUser(ctx);
     await ctx.db.insert("qaVisualCsvEdits", {
       ...args,
       ...(campaignId ? { campaignId } : {}),

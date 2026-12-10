@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import { mutation, query, type QueryCtx } from "../_generated/server";
-import { requireCampaign } from "./access";
+import { campaignInScope, clientInScope, requireCampaign } from "./access";
 import { assignedToCampaignClient, assignmentCoversCampaign, externalPieceRoleOf } from "./clientAccess";
 import {
   BRIEF_FIELDS,
@@ -74,7 +74,7 @@ export async function pieceClientStatus(
 export const settings = query({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    const { campaign } = await requireCampaign(ctx, campaignId);
+    const { campaign, viewer } = await requireCampaign(ctx, campaignId);
     const client = campaign.client ? await ctx.db.get(campaign.client.clientId) : null;
     const brand = campaign.client?.brandId ? await ctx.db.get(campaign.client.brandId) : null;
     const people = await clientPeople(ctx, campaign);
@@ -90,7 +90,15 @@ export const settings = query({
         ? { id: client._id, name: client.name, brandId: brand?._id, brandName: brand?.name }
         : null,
       people,
-      clients: clients.map((c) => ({ id: c._id, name: c.name })),
+      // Delivery only sees its own clients (the campaign's client is fixed anyway).
+      clients: clients
+        .filter(
+          (c) =>
+            !viewer.scope ||
+            viewer.scope.clients.has(String(c._id)) ||
+            [...viewer.scope.brands].some((key) => key.startsWith(`${c._id}:`)),
+        )
+        .map((c) => ({ id: c._id, name: c.name })),
     };
   },
 });
@@ -98,12 +106,14 @@ export const settings = query({
 export const brands = query({
   args: { campaignId: v.id("qaVisualCampaigns"), clientId: v.id("corClients") },
   handler: async (ctx, { campaignId, clientId }) => {
-    await requireCampaign(ctx, campaignId);
+    const { viewer } = await requireCampaign(ctx, campaignId);
     const rows = await ctx.db
       .query("clientBrands")
       .withIndex("by_client", (q) => q.eq("clientId", clientId))
       .take(200);
-    return rows.map((b) => ({ id: b._id, name: b.name }));
+    return rows
+      .filter((b) => clientInScope(viewer.scope, { clientId, brandId: b._id }))
+      .map((b) => ({ id: b._id, name: b.name }));
   },
 });
 
@@ -118,10 +128,18 @@ export const configure = mutation({
     briefFields: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
-    const { campaign } = await requireCampaign(ctx, args.campaignId);
+    const { campaign, viewer } = await requireCampaign(ctx, args.campaignId);
     const briefFields = args.briefFields?.filter((key) =>
       BRIEF_FIELDS.some((f) => f.key === key),
     );
+    // The client (and brand) is chosen when the campaign is created and never changes.
+    // Only a campaign created before that rule, still without a client, gets one here.
+    if (
+      campaign.client &&
+      (campaign.client.clientId !== args.clientId ||
+        (campaign.client.brandId ?? null) !== (args.brandId ?? null))
+    )
+      throw new ConvexError("El cliente de la campaña no se puede cambiar.");
     if (!(await ctx.db.get(args.clientId)))
       throw new ConvexError("Elegí un cliente válido.");
     if (args.brandId) {
@@ -129,6 +147,8 @@ export const configure = mutation({
       if (brand?.clientId !== args.clientId)
         throw new ConvexError("La marca no pertenece a ese cliente.");
     }
+    if (!campaignInScope(viewer, { client: { clientId: args.clientId, brandId: args.brandId } }))
+      throw new ConvexError("No tenés acceso a ese cliente.");
     const agencyLabel = args.agencyLabel.trim().slice(0, 60) || "Agencia";
     const next = { ...campaign, client: { clientId: args.clientId, brandId: args.brandId } };
     const approverIds = [...new Set(args.approverIds ?? [])].slice(0, 20);

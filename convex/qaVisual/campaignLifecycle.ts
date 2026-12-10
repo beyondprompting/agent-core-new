@@ -6,7 +6,7 @@ import {
   mutation,
   type MutationCtx,
 } from "../_generated/server";
-import { requireQaAdmin } from "./access";
+import { qaCampaign } from "./access";
 import { clearCampaignReviews } from "./mappingReviews";
 
 export const TRASH_RETENTION_DAYS = 30;
@@ -77,8 +77,7 @@ export async function beginCampaignPurge(
 export const archive = mutation({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(campaignId);
+    const { campaign } = await qaCampaign(ctx, campaignId);
     if (!campaign || campaign.status !== "active") {
       throw new ConvexError({
         code: "campaign_unavailable",
@@ -99,8 +98,7 @@ export const archive = mutation({
 export const unarchive = mutation({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(campaignId);
+    const { campaign } = await qaCampaign(ctx, campaignId);
     if (!campaign || campaign.status !== "archived") {
       throw new ConvexError({
         code: "campaign_unavailable",
@@ -116,8 +114,7 @@ export const unarchive = mutation({
 export const trash = mutation({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    const userId = await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(campaignId);
+    const { user: userId, campaign } = await qaCampaign(ctx, campaignId);
     if (
       !campaign ||
       (campaign.status !== "active" && campaign.status !== "archived")
@@ -144,8 +141,7 @@ export const trash = mutation({
 export const restore = mutation({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(campaignId);
+    const { campaign } = await qaCampaign(ctx, campaignId);
     if (!campaign || campaign.status !== "trashed") {
       throw new ConvexError({
         code: "campaign_unavailable",
@@ -167,8 +163,7 @@ export const restore = mutation({
 export const purgeNow = mutation({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(campaignId);
+    const { campaign } = await qaCampaign(ctx, campaignId);
     if (!campaign || campaign.status !== "trashed") {
       throw new ConvexError({
         code: "campaign_unavailable",

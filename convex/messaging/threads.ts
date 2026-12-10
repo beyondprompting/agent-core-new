@@ -7,6 +7,7 @@ import {
   listMessages,
 } from "@convex-dev/agent";
 import { components } from "../_generated/api";
+import { canUseTaskWorkspace } from "../lib/workspaceAccess";
 
 const DEFAULT_THREAD_TITLE_PATTERNS = [
   /^nueva conversaci[oó]n$/i,
@@ -129,6 +130,10 @@ export const createThread = mutation({
     const userId = await getAuthUserId(ctx);
     if (userId === null) {
       throw new Error("Not authenticated");
+    }
+    // Delivery users and external piece reviewers do not use the brief chat.
+    if (!(await canUseTaskWorkspace(ctx, userId))) {
+      throw new Error("Tu usuario no tiene acceso al chat de briefs.");
     }
 
     // Obtener o crear workspace

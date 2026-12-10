@@ -8,6 +8,7 @@ import {
   type MutationCtx,
 } from "../_generated/server";
 import { portalViewer, requireClientItem } from "./clientAccess";
+import { campaignInScope } from "./access";
 
 /** Voice comments (§23.7): upload, single-use claim, playback access and transcription. */
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
@@ -113,6 +114,11 @@ export const audioMedia = internalQuery({
       } catch {
         return null;
       }
+    } else if (viewer.qa?.scope) {
+      // A Delivery user only hears audios of its clients' campaigns.
+      const thread = await ctx.db.get(comment.threadId);
+      const campaign = thread && (await ctx.db.get(thread.campaignId));
+      if (!campaign || !campaignInScope(viewer.qa, campaign)) return null;
     }
     return { storageId: comment.audio.storageId, mimeType: comment.audio.mimeType };
   },

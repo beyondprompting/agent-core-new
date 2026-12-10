@@ -11,7 +11,8 @@ import {
   externalPieceRole,
 } from "@/convex/lib/externalPieceRoles";
 
-type PlatformRole = "user" | "admin" | "super_admin";
+type PlatformRole = "user" | "admin" | "super_admin" | "delivery";
+type AssignableRole = "user" | "admin" | "delivery";
 type InternalProps = {
   kind: "internal";
   userId: Id<"users">;
@@ -47,7 +48,7 @@ function InternalRoleSelect({
     setError(null);
   }, [userId, initialRole]);
 
-  const changeRole = async (nextRole: "user" | "admin") => {
+  const changeRole = async (nextRole: AssignableRole) => {
     setRole(nextRole);
     setSaving(true);
     setError(null);
@@ -87,7 +88,8 @@ function InternalRoleSelect({
           title="El rol se guarda al seleccionarlo."
           onChange={(event) => {
             const value = event.target.value;
-            if (value === "user" || value === "admin") void changeRole(value);
+            if (value === "user" || value === "admin" || value === "delivery")
+              void changeRole(value);
           }}
           className={fieldClassName}
         >
@@ -96,7 +98,14 @@ function InternalRoleSelect({
           </option>
           <option value="user">Usuario</option>
           <option value="admin">Admin</option>
+          <option value="delivery">Delivery</option>
         </select>
+      )}
+      {role === "delivery" && (
+        <p className="max-w-64 text-right text-xs text-muted-foreground">
+          Solo usa QA Visual, en las campañas de sus clientes asignados. No
+          ve el chat de briefs ni las tareas.
+        </p>
       )}
       <span role="status" className="sr-only">
         {saving ? "Guardando rol..." : ""}

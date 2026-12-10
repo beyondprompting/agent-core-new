@@ -100,6 +100,7 @@ import type * as lib_taskStatuses from "../lib/taskStatuses.js";
 import type * as lib_trelloCommentFormat from "../lib/trelloCommentFormat.js";
 import type * as lib_trelloPolicy from "../lib/trelloPolicy.js";
 import type * as lib_userRoles from "../lib/userRoles.js";
+import type * as lib_workspaceAccess from "../lib/workspaceAccess.js";
 import type * as messaging_chat from "../messaging/chat.js";
 import type * as messaging_chatGenerate from "../messaging/chatGenerate.js";
 import type * as messaging_threadTitle from "../messaging/threadTitle.js";
@@ -304,6 +305,7 @@ declare const fullApi: ApiFromModules<{
   "lib/trelloCommentFormat": typeof lib_trelloCommentFormat;
   "lib/trelloPolicy": typeof lib_trelloPolicy;
   "lib/userRoles": typeof lib_userRoles;
+  "lib/workspaceAccess": typeof lib_workspaceAccess;
   "messaging/chat": typeof messaging_chat;
   "messaging/chatGenerate": typeof messaging_chatGenerate;
   "messaging/threadTitle": typeof messaging_threadTitle;

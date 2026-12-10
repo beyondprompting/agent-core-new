@@ -7,7 +7,7 @@ import {
   type QueryCtx,
 } from "../_generated/server";
 import type { Doc } from "../_generated/dataModel";
-import { requireCampaign, requireQaAdmin } from "./access";
+import { qaCampaign, requireCampaign } from "./access";
 import {
   queueOrDeferSync,
   queueSync,
@@ -97,8 +97,7 @@ export const record = internalMutation({
     items: v.array(equivalence),
   },
   handler: async (ctx, { campaignId, scope, piece, items }) => {
-    const user = await requireQaAdmin(ctx);
-    const campaign = await ctx.db.get(campaignId);
+    const { user, campaign } = await qaCampaign(ctx, campaignId);
     if (!campaign || campaign.status === "archived")
       throw new ConvexError("La campaña ya no está disponible.");
     if (scope === "piece" && !piece.trim())

@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { attachAudio, audioArg, claimAudio } from "./audio";
+import { campaignInScope } from "./access";
 import {
   assignedToCampaignClient,
   portalAuthor,
@@ -112,6 +113,7 @@ export const campaigns = query({
       if (!campaign.client || !campaign.clientReview?.enabled) continue;
       if (viewer.mode === "client" && !(await assignedToCampaignClient(ctx, viewer.userId, campaign)))
         continue;
+      if (viewer.qa && !campaignInScope(viewer.qa, campaign)) continue;
       const items = await activeItems(ctx, campaign._id);
       if (!items.length && viewer.mode === "client") continue;
       const delivery = await latestDelivery(ctx, campaign._id);

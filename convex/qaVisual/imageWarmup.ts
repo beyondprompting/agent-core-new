@@ -10,7 +10,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "../_generated/server";
-import { requireQaAdmin } from "./access";
+import { requireQaViewer, visibleCampaign } from "./access";
 import { findImageCopy } from "./imageCopies";
 import { imagePool } from "./imagePool";
 
@@ -50,7 +50,10 @@ export async function queueImageWarmup(
 export const request = mutation({
   args: { snapshotId: importId },
   handler: async (ctx, { snapshotId }): Promise<void> => {
-    await requireQaAdmin(ctx);
+    const viewer = await requireQaViewer(ctx);
+    const current = await currentSnapshot(ctx, snapshotId);
+    // Only the published snapshot of a campaign the user can work on.
+    if (!current || !visibleCampaign(viewer, current.campaign)) return;
     await queueImageWarmup(ctx, snapshotId);
   },
 });
@@ -173,9 +176,9 @@ function imageErrorMessage(error: string) {
 export const retryImage = mutation({
   args: { pieceVersionId: v.id("qaVisualPieceVersions") },
   handler: async (ctx, { pieceVersionId }) => {
-    await requireQaAdmin(ctx);
+    const viewer = await requireQaViewer(ctx);
     const version = await ctx.db.get(pieceVersionId);
-    const campaign = version && (await ctx.db.get(version.campaignId));
+    const campaign = version && visibleCampaign(viewer, await ctx.db.get(version.campaignId));
     const snapshotId = campaign && publishedId(campaign);
     const snapshot = snapshotId ? await readImport(ctx, snapshotId) : null;
     if (!version || !campaign || !snapshot) return;

@@ -5,6 +5,7 @@ import { internalQuery, query } from "../_generated/server";
 import { canAdministerPlatform, isExternalRoleTarget } from "../lib/userRoles";
 import { externalPieceRole } from "../lib/externalPieceRoles";
 import { qaVisualDisabled } from "../qaVisual/access";
+import { canUseTaskWorkspace } from "../lib/workspaceAccess";
 
 // Actions resolve the same database-backed authorization as queries/mutations.
 export const hasPlatformAdminAccess = internalQuery({
@@ -27,11 +28,20 @@ export const viewerAccessProfile = query({
 
     const approvedExternalUser = await getApprovedExternalUser(ctx, userId);
     const role = await ctx.db.query("userAccessProfiles").withIndex("by_user", q => q.eq("userId", userId)).unique();
-    const canAccessQaVisual = role?.platformRole === "super_admin" && !(await isExternalRoleTarget(ctx, userId));
+    const internal = !(await isExternalRoleTarget(ctx, userId));
+    // Delivery: internal role that only works in QA Visual (campaigns of its clients).
+    const isDelivery = internal && role?.platformRole === "delivery";
+    const canAccessQaVisual =
+      internal && !qaVisualDisabled() && (role?.platformRole === "super_admin" || isDelivery);
+    // Only the two restricted roles lose the brief chat and the tasks; everyone else keeps them.
+    const canUseChat = await canUseTaskWorkspace(ctx, userId);
     return {
       canAccessQaVisual,
       isAuthenticated: true,
       canAccessExternalRequests: Boolean(approvedExternalUser) && await hasExternalRequestsAccess(ctx, userId),
+      canUseChat,
+      canAccessControlPanel: !approvedExternalUser && canUseChat,
+      isDelivery,
       // External piece reviewers see the client portal instead of the chat.
       pieceRole: approvedExternalUser && !qaVisualDisabled() ? externalPieceRole(approvedExternalUser.workRole) : null,
       userId,

@@ -5,7 +5,7 @@ import {
   query,
   type MutationCtx,
 } from "../_generated/server";
-import { requireQaAdmin } from "./access";
+import { qaCampaign } from "./access";
 import { sourceSelectionKey } from "./model/mappingReview";
 
 /**
@@ -19,9 +19,8 @@ const MAX_BYTES = 900_000;
 export const latest = query({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    await requireQaAdmin(ctx);
-    // A campaign that is no longer available simply has nothing saved to show.
-    const campaign = await ctx.db.get(campaignId);
+    // A campaign that is no longer available (or of another client) has nothing to show.
+    const { campaign } = await qaCampaign(ctx, campaignId);
     if (!campaign || campaign.status === "archived") return null;
     const row = await ctx.db
       .query("qaVisualFolderChecks")

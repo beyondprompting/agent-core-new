@@ -50,7 +50,7 @@ La herramienta debe ayudar a encontrar errores reales. Un fallo de asociación d
 - Admitir varias campañas con carpetas diferentes. Semana de Locura es la campaña de prueba, no una campaña fija del sistema.
 - Conservar el diseño aprobado en temas claro y oscuro.
 - Mantener el header, las tabs de administrador y la navegación originales de `agent-core-new`.
-- Mantener por ahora el acceso de QA Visual restringido a usuarios internos `super_admin`.
+- Restringir el acceso de QA Visual a usuarios internos `super_admin` (todas las campañas) y `delivery` (solo las campañas de sus clientes asignados; ver 8.0).
 - Usar datos reales, sin estados, comentarios o aprobaciones inventados para que la interfaz se vea completa.
 - No escribir en la interfaz que los casos son simulados, ejemplos o pruebas.
 - Separar el resultado de la IA de la aprobación humana.
@@ -303,12 +303,21 @@ El CSV no reemplaza el pedido original. Si el precio del CSV contradice al del c
 
 ## 8 Flujo funcional completo requerido
 
+### 8.0 Quién usa QA Visual
+
+**Implementado:**
+
+- **`super_admin`** (interno): ve y trabaja sobre todas las campañas, también las anteriores a que el cliente fuera obligatorio.
+- **`delivery`** (interno, `userAccessProfiles.platformRole`): un admin o super admin lo asigna en **Usuarios**. Solo usa QA Visual y puede hacer todo dentro de él, pero únicamente en las campañas de los clientes que tiene asignados (`clientUserAssignments`). Una asignación de todo el cliente cubre todas sus campañas; una asignación de marca cubre solo las campañas de esa marca. No ve el chat de briefs, el panel de control ni las tareas, y no recibe notificaciones ni menciones de tareas: las asignaciones de cliente le sirven solo para QA Visual. Una campaña de otro cliente se comporta como si no existiera.
+- **Externos con rol de piezas** (`pieceReview` / `pieceApproval`, ver §23.6 de la arquitectura): solo ven el portal del cliente («Piezas»). No ven el chat ni «Mis tareas», aunque el cliente tenga el board habilitado.
+- El resto de los usuarios (sin rol, `user`, `admin` y externos sin rol de piezas) mantiene el chat, las tareas y el panel de control como antes. El control vive en `convex/lib/workspaceAccess.ts` (chat, tareas) y `convex/qaVisual/access.ts` (alcance por cliente).
+
 ### 8.1 Registrar una campaña
 
 1. La persona entra en la tab QA Visual de la aplicación.
 2. Ve una página de campañas, no el editor de una campaña fija.
 3. Presiona **Agregar campaña**.
-4. Se abre un diálogo con el campo de URL de Drive.
+4. Se abre un diálogo con el **cliente** (obligatorio; la marca es opcional salvo que la persona solo tenga marcas asignadas) y el campo de URL de Drive. Si la persona tiene un solo cliente, se elige solo. El cliente no se puede cambiar después de crear la campaña.
 5. Pega el enlace de una carpeta previamente compartida como Lector con la cuenta de servicio.
 6. El backend valida el enlace, los permisos y las tres subcarpetas.
 7. Al pasar a **Piezas**, la campaña se guarda como **borrador**, sin duplicarla si la carpeta ya estaba registrada. Si la carpeta ya tenía un borrador, se retoma. Desde ahí todo lo que se decide sobre las piezas se guarda al hacerlo. Un borrador no se importa ni aparece entre las campañas activas ni en el portal del cliente: aparece en «Sin terminar», con **Continuar** y **Descartar**.

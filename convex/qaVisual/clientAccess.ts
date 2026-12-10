@@ -4,13 +4,14 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { isExternalRoleTarget } from "../lib/userRoles";
 import { externalPieceRole } from "../lib/externalPieceRoles";
-import { qaVisualDisabled } from "./access";
+import { campaignInScope, qaVisualDisabled, requireQaViewer, type QaViewer } from "./access";
 
 /**
  * Client portal access (§23.6). External users with a piece role (workRole pieceReview or
  * pieceApproval) see every campaign with client review enabled of the client they are
  * assigned to (and brand, when the campaign has one). Only pieceApproval can approve.
- * Internal QA admins can open the portal in read-only preview mode.
+ * Internal QA users (super_admin, and Delivery for its clients' campaigns) can open the portal
+ * in read-only preview mode.
  */
 const notFound = () =>
   new ConvexError({
@@ -20,15 +21,18 @@ const notFound = () =>
 
 export type PortalMode = "client" | "preview";
 
-async function isQaAdmin(ctx: QueryCtx, userId: Id<"users">) {
+/** The QA viewer (with its client scope) when the user is an internal QA user. */
+async function qaPreviewViewer(ctx: QueryCtx, userId: Id<"users">): Promise<QaViewer | null> {
   const role = await ctx.db
     .query("userAccessProfiles")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .unique();
-  return (
-    role?.platformRole === "super_admin" &&
-    !(await isExternalRoleTarget(ctx, userId))
-  );
+  if (
+    (role?.platformRole !== "super_admin" && role?.platformRole !== "delivery") ||
+    (await isExternalRoleTarget(ctx, userId))
+  )
+    return null;
+  return requireQaViewer(ctx).catch(() => null);
 }
 
 export async function isExternalUser(ctx: QueryCtx, userId: Id<"users">) {
@@ -78,11 +82,11 @@ export async function portalViewer(ctx: QueryCtx) {
   if (qaVisualDisabled()) return null;
   const userId = await getAuthUserId(ctx);
   if (!userId) return null;
-  if (await isQaAdmin(ctx, userId))
-    return { userId, mode: "preview" as PortalMode, role: null };
+  const qa = await qaPreviewViewer(ctx, userId);
+  if (qa) return { userId, mode: "preview" as PortalMode, role: null, qa };
   // Externals without a piece role keep only chat and briefs.
   const role = await externalPieceRoleOf(ctx, userId);
-  if (role) return { userId, mode: "client" as PortalMode, role };
+  if (role) return { userId, mode: "client" as PortalMode, role, qa: null };
   return null;
 }
 
@@ -105,6 +109,8 @@ export async function requireClientCampaign(
     !(await assignedToCampaignClient(ctx, viewer.userId, campaign))
   )
     throw notFound();
+  // Preview: a Delivery user only previews the campaigns of its clients.
+  if (viewer.qa && !campaignInScope(viewer.qa, campaign)) throw notFound();
   return {
     user: viewer.userId,
     mode: viewer.mode,

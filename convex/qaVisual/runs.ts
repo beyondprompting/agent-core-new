@@ -28,7 +28,7 @@ import {
   type QueryCtx,
 } from "../_generated/server";
 import { workflow } from "../workflows";
-import { requireQaAdmin } from "./access";
+import { qaCampaign } from "./access";
 import { dispatchReady } from "./runDispatch";
 import { cancelPoolRun, fillSlots } from "./runner";
 import {
@@ -63,8 +63,12 @@ type StartResult =
 
 export const start = mutation({
   args: startArgs,
-  handler: async (ctx, args): Promise<StartResult> =>
-    startRun(ctx, args, await requireQaAdmin(ctx)),
+  handler: async (ctx, args): Promise<StartResult> => {
+    // A campaign of another client behaves exactly as a missing one.
+    const { user, campaign } = await qaCampaign(ctx, args.campaignId);
+    if (!campaign) return { error: "La campaña ya no está disponible." };
+    return startRun(ctx, args, user);
+  },
 });
 
 /**
@@ -364,8 +368,7 @@ async function hasCurrentResult(ctx: QueryCtx, piece: ImportedPiece) {
 export const cancel = mutation({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    const user = await requireQaAdmin(ctx);
-    const registered = await ctx.db.get(campaignId);
+    const { user, campaign: registered } = await qaCampaign(ctx, campaignId);
     if (registered?.status !== "active") return 0;
     let stopped = 0;
     for (const state of ["preparing", "running"] as const) {
@@ -656,8 +659,7 @@ export const dashboard = query({
     inputs: v.array(v.object({ name: v.string(), contextKey: v.string() })),
   },
   handler: async (ctx, { campaignId, inputs }) => {
-    await requireQaAdmin(ctx);
-    const registered = await ctx.db.get(campaignId);
+    const { campaign: registered } = await qaCampaign(ctx, campaignId);
     if (registered?.status !== "active") return null;
     const campaign = registered.reviewKey;
     if (inputs.length > 1000)

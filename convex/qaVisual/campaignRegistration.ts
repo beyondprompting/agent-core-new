@@ -9,6 +9,7 @@ import { driveReviewKey } from "./analysisInput.node";
 import {
   DriveFolderError,
   inspectDriveFolder,
+  parseFolderUrl,
   type FolderInspection,
   type SourceSelection,
 } from "./driveSource.node";
@@ -27,6 +28,7 @@ import type { LinkOverride } from "./model/contracts";
 import type { Equivalence } from "./model/mapping";
 import { sourceSelectionKey } from "./model/mappingReview";
 import { campaignSources } from "./sourceCache.node";
+import { campaignClient } from "./campaigns";
 
 type RegistrationResult =
   | { name: string; campaignId: string }
@@ -40,12 +42,28 @@ const selection = {
 };
 const folderUrl = (id: string) =>
   `https://drive.google.com/drive/folders/${id}`;
+const registeredElsewhere = "Esta carpeta ya está registrada.";
+
+/** False when the folder belongs to a campaign of a client the user cannot see. */
+async function folderAvailable(ctx: ActionCtx, url: string) {
+  let driveFolderId: string;
+  try {
+    driveFolderId = parseFolderUrl(url);
+  } catch {
+    return true; // An invalid link fails later with its own message.
+  }
+  return ctx.runQuery(internal.qaVisual.campaigns.folderAvailable, {
+    driveFolderId,
+  });
+}
 
 /** Step 1 of the registration dialog: read-only checklist of the folder. */
 export const inspect = action({
   args: { folderUrl: v.string(), ...selection },
   handler: async (ctx, { folderUrl, ...chosen }): Promise<FolderInspection> => {
     await ctx.runQuery(internal.qaVisual.access.viewerIsQaAdmin, {});
+    if (!(await folderAvailable(ctx, folderUrl)))
+      return { ok: false, error: registeredElsewhere };
     try {
       return await inspectDriveFolder(folderUrl, chosen);
     } catch (error) {
@@ -101,11 +119,13 @@ export const startDraft = action({
   args: {
     folderUrl: v.string(),
     replaceTrashed: v.optional(v.boolean()),
+    // Required for a new campaign; a draft being resumed keeps its own when omitted.
+    client: v.optional(campaignClient),
     ...selection,
   },
   handler: async (
     ctx,
-    { folderUrl: url, replaceTrashed, ...chosen },
+    { folderUrl: url, replaceTrashed, client, ...chosen },
   ): Promise<
     | { campaignId: Id<"qaVisualCampaigns">; inspection: FolderInspection }
     | {
@@ -146,6 +166,7 @@ export const startDraft = action({
           reviewKey: driveReviewKey(preview.folder.id),
           sourceSelection: preview.selection,
           ...(replaceTrashed ? { replaceTrashed: true } : {}),
+          ...(client ? { client } : {}),
         },
       );
       if (result.status === "existing")
@@ -199,10 +220,15 @@ export const startDraft = action({
 
 /** «Crear campaña»: verifies the draft's folder again, activates it and imports it. */
 export const add = action({
-  args: { campaignId: v.id("qaVisualCampaigns"), ...selection },
+  args: {
+    campaignId: v.id("qaVisualCampaigns"),
+    // Only for a draft saved before the client was required.
+    client: v.optional(campaignClient),
+    ...selection,
+  },
   handler: async (
     ctx,
-    { campaignId, ...chosen },
+    { campaignId, client, ...chosen },
   ): Promise<RegistrationResult> => {
     const campaign = await ctx.runQuery(
       internal.qaVisual.campaigns.getEditable,
@@ -234,10 +260,13 @@ export const add = action({
           campaignId,
           name: preview.folder.name,
           sourceSelection: preview.selection,
+          ...(client ? { client } : {}),
         },
       );
       if (result.status === "missing")
         return { error: "La campaña ya no está disponible." };
+      if (result.status === "needsClient")
+        return { error: "Elegí el cliente de la campaña antes de crearla." };
       return { name: preview.folder.name, campaignId };
     } catch (error) {
       if (error instanceof DriveFolderError) return { error: error.message };
@@ -345,10 +374,11 @@ async function mappingTarget(
     }
 > {
   await ctx.runQuery(internal.qaVisual.access.viewerIsQaAdmin, {});
-  if (!campaignId)
-    return url
-      ? { url, excluded: new Set(), overrides: [] }
-      : { error: "Pegá un enlace de carpeta de Google Drive." };
+  if (!campaignId) {
+    if (!url) return { error: "Pegá un enlace de carpeta de Google Drive." };
+    if (!(await folderAvailable(ctx, url))) return { error: registeredElsewhere };
+    return { url, excluded: new Set(), overrides: [] };
+  }
   const campaign = await ctx.runQuery(internal.qaVisual.campaigns.getEditable, {
     campaignId,
   });

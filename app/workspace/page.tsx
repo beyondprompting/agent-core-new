@@ -15,11 +15,16 @@ export default function WorkspacePage() {
   const access = useQuery(api.data.userAccess.viewerAccessProfile);
   const router = useRouter();
   // External piece reviewers do not use the chat: they land on the client's pieces.
-  const pieceReviewer = access?.kind === "external" && Boolean(access.pieceRole);
+  const pieceReviewer =
+    access?.kind === "external" &&
+    (Boolean(access.pieceRole) || access.canUseChat === false);
+  // Delivery users only work in QA Visual.
+  const delivery = access?.kind === "internal" && access.canUseChat === false;
+  const home = pieceReviewer ? "/workspace/reviews" : delivery ? "/workspace/qa-visual" : null;
   useEffect(() => {
-    if (pieceReviewer) router.replace("/workspace/reviews");
-  }, [pieceReviewer, router]);
-  if (access === undefined || pieceReviewer) return <LoadingScreen />;
+    if (home) router.replace(home);
+  }, [home, router]);
+  if (access === undefined || home) return <LoadingScreen />;
   return <Suspense fallback={<LoadingScreen />}><WorkspaceChat /></Suspense>;
 }
 

@@ -1,5 +1,6 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { externalPieceRole } from "./externalPieceRoles";
 
 async function isExternalBoardEnabled(ctx: QueryCtx, clientId: Id<"corClients">) {
   return (await ctx.db.get(clientId))?.externalBoardEnabled === true;
@@ -13,9 +14,10 @@ export async function taskClientId(ctx: QueryCtx, task: Doc<"tasks">) {
 }
 
 // Categories do not restrict this feature: any assignment to an enabled client qualifies.
+// External piece reviewers (pieceReview / pieceApproval) only use the pieces portal: no tasks.
 export async function hasExternalRequestsAccess(ctx: QueryCtx, userId: Id<"users">) {
   const external = await ctx.db.query("approvedExternalUsers").withIndex("by_user", q => q.eq("userId", userId)).unique();
-  if (!external) return false;
+  if (!external || externalPieceRole(external.workRole)) return false;
   const assignments = await ctx.db.query("clientUserAssignments").withIndex("by_user", q => q.eq("userId", userId)).collect();
   for (const clientId of new Set(assignments.map(assignment => assignment.clientId))) {
     if (await isExternalBoardEnabled(ctx, clientId)) return true;
@@ -28,7 +30,7 @@ export async function canViewExternalRequest(ctx: QueryCtx, userId: Id<"users">,
   const clientId = await taskClientId(ctx, task);
   if (!clientId || !(await isExternalBoardEnabled(ctx, clientId))) return false;
   const external = await ctx.db.query("approvedExternalUsers").withIndex("by_user", q => q.eq("userId", userId)).unique();
-  if (!external) return false;
+  if (!external || externalPieceRole(external.workRole)) return false;
   // Access to another enabled client must never grant access to this task's client.
   const assignments = await ctx.db.query("clientUserAssignments").withIndex("by_client_and_user", q => q.eq("clientId", clientId).eq("userId", userId)).collect();
   return assignments.some(assignment => assignment.brandId === undefined || assignment.brandId === task.clientBrandId);

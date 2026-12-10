@@ -341,7 +341,12 @@ async function setup() {
       state: "finished",
       requestId: "run",
     });
-    return { userId, campaignId, archivedId, snapshotId, runId };
+    const clientId = await ctx.db.insert("corClients", {
+      corClientId: 1,
+      name: "Cliente",
+      syncedAt: 1,
+    });
+    return { userId, campaignId, archivedId, snapshotId, runId, clientId };
   });
   return { t, user: t.withIdentity({ subject: ids.userId }), ...ids };
 }
@@ -385,7 +390,16 @@ test("a draft keeps what is decided about its pieces, stays out of the lists and
     driveFolderId: "draft-folder",
     reviewKey: "draft",
     sourceSelection: { excelFileId: "excel", csvFileId: "csv" },
+    client: { clientId: s.clientId },
   };
+  // A new campaign always belongs to a client.
+  await assert.rejects(
+    s.user.mutation(internal.qaVisual.campaigns.saveDraft, {
+      ...draft,
+      client: undefined,
+    }),
+    /Elegí el cliente/,
+  );
   const saved = await s.user.mutation(
     internal.qaVisual.campaigns.saveDraft,
     draft,

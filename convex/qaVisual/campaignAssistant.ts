@@ -1,9 +1,37 @@
-import { Agent, listUIMessages, saveMessage } from "@convex-dev/agent";
+import {
+  Agent,
+  getThreadMetadata,
+  listUIMessages,
+  saveMessage,
+} from "@convex-dev/agent";
 import { generateText } from "ai";
 import { v } from "convex/values";
 import { components, internal } from "../_generated/api";
-import { action, query } from "../_generated/server";
-import { requireQaAdmin } from "./access";
+import { action, internalQuery, query, type QueryCtx } from "../_generated/server";
+import { requireQaViewer } from "./access";
+
+/**
+ * A Delivery user only reads and continues its own assistant threads (they describe campaigns
+ * of its clients). super_admin keeps the previous behavior.
+ */
+async function requireAssistantThread(ctx: QueryCtx, threadId: string) {
+  const viewer = await requireQaViewer(ctx);
+  if (!viewer.scope) return;
+  const thread = await getThreadMetadata(ctx, components.agent, { threadId }).catch(
+    () => null,
+  );
+  // Threads store the auth subject ("userId|session"); the user is its first part.
+  if (String(thread?.userId ?? "").split("|")[0] !== String(viewer.userId))
+    throw new Error("Acceso denegado");
+}
+
+export const canUseAssistantThread = internalQuery({
+  args: { threadId: v.string() },
+  handler: async (ctx, { threadId }) => {
+    await requireAssistantThread(ctx, threadId);
+    return true;
+  },
+});
 import { qaAssistant, qaOpenAI } from "./qaModels";
 
 export const CAMPAIGN_ASSISTANT_INSTRUCTIONS = `Sos el asistente de QA Visual. Ayudás a personas de marketing, cuentas y diseño (no técnicas) a entender qué encontró QA Visual en la carpeta de Google Drive de su campaña y cómo resolver cualquier problema antes de analizar las piezas.
@@ -58,6 +86,10 @@ export const ask = action({
     { threadId, campaignName, question, context },
   ): Promise<{ threadId: string; reply: string }> => {
     await ctx.runQuery(internal.qaVisual.access.viewerIsQaAdmin, {});
+    if (threadId)
+      await ctx.runQuery(internal.qaVisual.campaignAssistant.canUseAssistantThread, {
+        threadId,
+      });
     const identity = await ctx.auth.getUserIdentity();
     const prompt = question?.trim() || SUMMARY_PROMPT;
     if (prompt.length > 2000) {
@@ -141,7 +173,7 @@ export const ask = action({
 export const messages = query({
   args: { threadId: v.string() },
   handler: async (ctx, { threadId }) => {
-    await requireQaAdmin(ctx);
+    await requireAssistantThread(ctx, threadId);
     const page = await listUIMessages(ctx, components.agent, {
       threadId,
       paginationOpts: { cursor: null, numItems: 50 },
