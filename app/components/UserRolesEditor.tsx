@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { Button } from "./ui/Button";
@@ -39,6 +39,9 @@ function InternalRoleSelect({
 }: InternalProps) {
   const id = useId();
   const saveRole = useMutation(api.data.internalUserAdmin.setInternalUserRoles);
+  const viewer = useQuery(api.data.userAccess.viewerAccessProfile);
+  // A super_admin can change its own level, never another super_admin's.
+  const isSelf = Boolean(viewer?.isAuthenticated && viewer.userId === userId);
   const [role, setRole] = useState<PlatformRole | "">(initialRole ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +52,15 @@ function InternalRoleSelect({
   }, [userId, initialRole]);
 
   const changeRole = async (nextRole: AssignableRole) => {
+    if (
+      initialRole === "super_admin" &&
+      !window.confirm(
+        "Vas a dejar de ser Super admin. Volver a serlo solo se puede hacer desde la base de datos. ¿Continuar?",
+      )
+    ) {
+      setRole("super_admin");
+      return;
+    }
     setRole(nextRole);
     setSaving(true);
     setError(null);
@@ -71,14 +83,14 @@ function InternalRoleSelect({
       <label htmlFor={id} className="sr-only">
         Rol del usuario
       </label>
-      {initialRole === "super_admin" ? (
-        <input
+      {initialRole === "super_admin" && !isSelf ? (
+        <span
           id={id}
-          value="Super admin"
-          readOnly
-          title="Este nivel se gestiona únicamente desde la base de datos."
-          className={fieldClassName + " bg-muted"}
-        />
+          title="El nivel de otro Super admin solo se modifica desde la base de datos."
+          className="inline-flex h-[38px] w-36 items-center rounded-md bg-muted px-3 text-sm text-muted-foreground"
+        >
+          Super admin
+        </span>
       ) : (
         <select
           id={id}
@@ -96,6 +108,12 @@ function InternalRoleSelect({
           <option value="" disabled>
             Seleccionar rol
           </option>
+          {/* Shown only as the current level: super_admin is never assigned from here. */}
+          {initialRole === "super_admin" && (
+            <option value="super_admin" disabled>
+              Super admin
+            </option>
+          )}
           <option value="user">Usuario</option>
           <option value="admin">Admin</option>
           <option value="delivery">Delivery</option>

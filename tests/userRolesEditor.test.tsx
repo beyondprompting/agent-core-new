@@ -26,10 +26,10 @@ test("an explicitly saved user role stays selected instead of the placeholder", 
   assert.doesNotMatch(html, /<option value=""[^>]*selected/);
 });
 
-test("existing super_admin profiles display a read-only level without a selector", () => {
+test("another super_admin's level is a read-only label, not a field or a selector", () => {
   const html = render({ kind: "internal", userId: "super" as any, platformRole: "super_admin" });
-  assert.match(html, /readOnly=""[^>]*value="Super admin"/);
-  assert.doesNotMatch(html, /<select/);
+  assert.match(html, /<span[^>]*>Super admin<\/span>/);
+  assert.doesNotMatch(html, /<select|<input/);
 });
 
 test("external coordinator settings never display administration levels", () => {
