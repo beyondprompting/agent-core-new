@@ -14,9 +14,11 @@ export const REVIEW_INPUT_VERSION = 3;
 export const mappingSources = v.object({
   excelFileId: v.optional(v.string()),
   csvFileId: v.optional(v.string()),
+  copiesFileId: v.optional(v.string()),
   resourcesFolderId: v.optional(v.string()),
   editablesFolderId: v.optional(v.string()),
   deploymentFolderId: v.optional(v.string()),
+  copiesFolderId: v.optional(v.string()),
 });
 
 /** Same sources, same key: used to know if a saved folder check still applies. */

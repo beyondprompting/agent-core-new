@@ -43,6 +43,13 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { campaignError } from "@/app/lib/qa-visual/campaign-model";
 import {
+  OrderFactTags,
+  RowDifferenceTags,
+  RowFactTags,
+} from "./MappingFactTags";
+import { MappingFooterBars } from "./MappingFooterBars";
+import { MappingHeaderBar } from "./MappingHeaderBar";
+import {
   codeRowFor,
   foldName as fold,
   nameDate,
@@ -926,94 +933,21 @@ export function MappingPanel({
       on ? [...list, piece] : list.filter((p) => p !== piece),
     );
 
-  /** A free row of the CSV, as the team recognizes it: format, size and date. */
-  function rowFacts(problem: Problem, row: Row) {
-    const size = rowSize(row);
-    const format = valueOf(row.values, "FORMATO_TIPO");
-    const date = shortDate(valueOf(row.values, "SLOT_FECHA"));
-    const otherSize =
-      size &&
-      problem.width &&
-      (size.width !== problem.width || size.height !== problem.height);
-    return (
-      <span className="qc-tags">
-        {format && <span className="qc-tag">{format}</span>}
-        {size && (
-          <span className={`qc-tag${otherSize ? " warn" : ""}`}>
-            {size.width}×{size.height}
-            {otherSize ? " · otra medida" : ""}
-          </span>
-        )}
-        {date && <span className="qc-tag">{date}</span>}
-      </span>
-    );
-  }
-
-  function orderFacts(problem: Problem, order: Candidate) {
-    const otherSize =
-      order.width &&
-      problem.width &&
-      (order.width !== problem.width || order.height !== problem.height);
-    return (
-      <span className="qc-tags">
-        {valueOf(order.values, "FORMATO_TIPO") && (
-          <span className="qc-tag">
-            {valueOf(order.values, "FORMATO_TIPO")}
-          </span>
-        )}
-        {valueOf(order.values, "MEDIO_PLATAFORMA") && (
-          <span className="qc-tag">
-            {valueOf(order.values, "MEDIO_PLATAFORMA")}
-          </span>
-        )}
-        {order.width && order.height ? (
-          <span className={`qc-tag${otherSize ? " warn" : ""}`}>
-            {order.width}×{order.height}
-            {otherSize ? " · otra medida" : ""}
-          </span>
-        ) : null}
-        {order.date && <span className="qc-tag">{order.date}</span>}
-      </span>
-    );
-  }
+  const rowFacts = (problem: Problem, row: Row) => (
+    <RowFactTags problem={problem} row={row} />
+  );
+  const orderFacts = (problem: Problem, order: Candidate) => (
+    <OrderFactTags problem={problem} order={order} />
+  );
 
   /** Rows with the same value in every column shown. */
   function sameRows(rows: Row[]) {
     return rows.every((row) => rowData(row) === rowData(rows[0]));
   }
 
-  /** The columns in which a row differs from the others of its group, as tags. */
-  function rowDifferences(row: Row, group: Row[]) {
-    const columns = row.values
-      .map((v) => v.column)
-      .filter(
-        (column) =>
-          column !== "ID_PIEZA" &&
-          group.some(
-            (other) =>
-              valueOf(other.values, column) !== valueOf(row.values, column),
-          ),
-      );
-    // Columns empty in this row but filled in another one also tell them apart.
-    for (const other of group)
-      for (const v of other.values)
-        if (
-          v.column !== "ID_PIEZA" &&
-          !columns.includes(v.column) &&
-          valueOf(row.values, v.column) !== v.value
-        )
-          columns.push(v.column);
-    if (!columns.length) return null;
-    return (
-      <span className="qc-tags">
-        {columns.map((column) => (
-          <span key={column} className="qc-tag">
-            {column}: {valueOf(row.values, column) || "(vacío)"}
-          </span>
-        ))}
-      </span>
-    );
-  }
+  const rowDifferences = (row: Row, group: Row[]) => (
+    <RowDifferenceTags row={row} group={group} />
+  );
 
   /** Pieces whose order differs from the matrix in the same values as `order`. */
   function sameDifference(order: Candidate) {
@@ -2966,130 +2900,38 @@ export function MappingPanel({
 
   return (
     <section className="qc-mapping" aria-labelledby="qc-mapping-title">
-      <header className="qc-mapping-toolbar">
-        <div className="qc-mapping-summary">
-          <span className={`qc-check-icon ${complete ? "ok" : "choose"}`}>
-            {complete ? (
-              <Check size={14} aria-hidden />
-            ) : (
-              <AlertCircle size={14} aria-hidden />
-            )}
-          </span>
-          <div>
-            <strong id="qc-mapping-title">
-              {ready.linked} de {ready.total} piezas vinculadas
-            </strong>
-            <p>
-              {complete
-                ? "Cada pieza tiene su fila en el CSV y su pedido en la matriz."
-                : [
-                    `${pendingCount} ${pendingCount === 1 ? "pendiente" : "pendientes"}`,
-                    edits.length
-                      ? `${edits.length} ${edits.length === 1 ? "cambio marcado" : "cambios marcados"}`
-                      : "",
-                    ready.excluded
-                      ? `${ready.excluded} ${ready.excluded === 1 ? "excluida" : "excluidas"}`
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-            </p>
-          </div>
-          <div className="qc-progress qc-mapping-progress" aria-hidden>
-            <span
-              className="validated"
-              style={{ width: percent(ready.linked) }}
-            />
-            <span
-              className="partial"
-              style={{ width: percent(ready.excluded) }}
-            />
-          </div>
-        </div>
-        <div className="qc-mapping-tools">
-          {loading && (
-            <span className="qc-loading inline" role="status">
-              <LoaderCircle size={14} className="qc-spin" aria-hidden />
-              Comprobando Drive…
-            </span>
-          )}
-          {reviewing ? (
-            <span className="qc-loading inline" role="status">
-              <LoaderCircle size={14} className="qc-spin" aria-hidden />
-              IA revisando · {reviewing.done} de {reviewing.total}
-            </span>
-          ) : (
-            reviewedCount > 0 && (
-              <span className="qc-loading inline" role="status">
-                {reviewedCount} de {ready.problems.length} revisadas por IA
-                {(review?.failed.length ?? 0) > 0 &&
-                  ` · ${review!.failed.length} con error`}
-              </span>
-            )
-          )}
-          {reviewing && (
-            <button
-              type="button"
-              className="qc-button secondary small"
-              disabled={busy}
-              onClick={() =>
-                void run("stop", () => stopReview({ runId: reviewing.id }))
-              }
-            >
-              <Square size={13} aria-hidden /> Detener revisión
-            </button>
-          )}
-          <button
-            type="button"
-            className="qc-button ghost small"
-            disabled={locked}
-            onClick={() => void refresh()}
-            title="Volver a leer el CSV y la matriz después de corregirlos en Drive"
-          >
-            <RefreshCw
-              size={14}
-              className={pending === "refresh" ? "qc-spin" : undefined}
-              aria-hidden
-            />
-            Actualizar
-          </button>
-        </div>
-      </header>
-      {!complete && (
-        <nav className="qc-mapping-steps" aria-label="Pasos del mapeo">
-          {steps.map((step, i) => (
-            <Fragment key={step.id}>
-              {i > 0 && <span className="qc-mapping-steps-line" aria-hidden />}
-              <button
-                type="button"
-                disabled={!step.enabled}
-                aria-current={stepOf === step.id ? "step" : undefined}
-                onClick={() => setScreen(step.id)}
-              >
-                <span className="qc-mapping-steps-dot">{i + 1}</span>
-                {step.label}
-              </button>
-            </Fragment>
-          ))}
-          {reviewing && (
-            <span className="qc-mapping-steps-note">
-              Podés cerrar esta ventana mientras la IA revisa las piezas.
-            </span>
-          )}
-        </nav>
-      )}
-      {notice && (
-        <div className="qc-callout success" role="status">
-          <CircleCheck size={16} aria-hidden />
-          <p>{notice}</p>
-        </div>
-      )}
-      {error && (
-        <div className="qc-callout danger" role="alert">
-          <AlertCircle size={16} aria-hidden />
-          <p>{error}</p>
-        </div>
-      )}
+      <MappingHeaderBar
+        complete={complete}
+        linked={ready.linked}
+        total={ready.total}
+        excluded={ready.excluded}
+        pendingCount={pendingCount}
+        editsCount={edits.length}
+        linkedPercent={percent(ready.linked)}
+        excludedPercent={percent(ready.excluded)}
+        loading={loading}
+        reviewing={
+          reviewing
+            ? { done: reviewing.done, total: reviewing.total }
+            : undefined
+        }
+        reviewedCount={reviewedCount}
+        problemsCount={ready.problems.length}
+        failedCount={review?.failed.length ?? 0}
+        busy={busy}
+        locked={locked}
+        refreshing={pending === "refresh"}
+        steps={steps}
+        activeStep={stepOf}
+        notice={notice}
+        error={error}
+        onStopReview={() => {
+          if (reviewing)
+            void run("stop", () => stopReview({ runId: reviewing.id }));
+        }}
+        onRefresh={() => void refresh()}
+        onSelectStep={(step) => setScreen(step)}
+      />
 
       <div className="qc-mapping-screen">
         {screen !== "summary" && screen !== "table" && (
@@ -3119,86 +2961,26 @@ export function MappingPanel({
               : findingsScreen()}
       </div>
 
-      {(chosen.length > 0 || edits.length > 0) && (
-        <div className="qc-mapping-bars">
-          {chosen.length > 0 && (
-            <div className="qc-mapping-bar">
-              <EyeOff size={15} aria-hidden />
-              <strong>
-                {chosen.length}{" "}
-                {chosen.length === 1
-                  ? "pieza para excluir"
-                  : "piezas para excluir"}
-              </strong>
-              <input
-                value={reason}
-                maxLength={500}
-                disabled={busy}
-                aria-label="Motivo de la exclusión"
-                placeholder="Motivo (por ejemplo: es el logo, no se revisa)"
-                onChange={(event) => setReason(event.target.value)}
-              />
-              <button
-                type="button"
-                className="qc-button ghost small"
-                disabled={busy}
-                onClick={() => setChosen([])}
-              >
-                Desmarcar
-              </button>
-              <button
-                type="button"
-                className="qc-button secondary small"
-                disabled={locked || !reason.trim()}
-                onClick={() => void excludeChosen()}
-              >
-                {pending === "exclude" ? (
-                  <LoaderCircle size={14} className="qc-spin" aria-hidden />
-                ) : (
-                  <EyeOff size={14} aria-hidden />
-                )}
-                Excluir del análisis
-              </button>
-            </div>
-          )}
-          {edits.length > 0 && (
-            <div className="qc-mapping-bar primary">
-              <CircleCheck size={15} aria-hidden />
-              <strong>
-                {edits.length}{" "}
-                {edits.length === 1 ? "cambio marcado" : "cambios marcados"}
-              </strong>
-              <span className="qc-mapping-bar-text">
-                Todavía no se escribieron en «{ready.csv.name}»
-              </span>
-              <button
-                type="button"
-                className="qc-button ghost small"
-                disabled={locked}
-                onClick={() => {
-                  dismissChoices();
-                  setChecked(undefined);
-                  setAuthorized(false);
-                  if (screen === "changes") setScreen("table");
-                }}
-              >
-                Descartar
-              </button>
-              {screen !== "changes" && (
-                <button
-                  type="button"
-                  className="qc-button primary small"
-                  disabled={busy}
-                  onClick={() => setScreen("changes")}
-                >
-                  Revisar y aplicar
-                  <ArrowRight size={14} aria-hidden />
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      <MappingFooterBars
+        chosenCount={chosen.length}
+        reason={reason}
+        editsCount={edits.length}
+        csvName={ready.csv.name}
+        busy={busy}
+        locked={locked}
+        excluding={pending === "exclude"}
+        onChangesScreen={screen === "changes"}
+        onReasonChange={setReason}
+        onClearChosen={() => setChosen([])}
+        onExcludeChosen={() => void excludeChosen()}
+        onDiscardEdits={() => {
+          dismissChoices();
+          setChecked(undefined);
+          setAuthorized(false);
+          if (screen === "changes") setScreen("table");
+        }}
+        onReviewEdits={() => setScreen("changes")}
+      />
     </section>
   );
 }

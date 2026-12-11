@@ -32,9 +32,11 @@ import { mappingLocked } from "./model/mappingStatus";
 const sourceSelection = v.object({
   excelFileId: v.optional(v.string()),
   csvFileId: v.optional(v.string()),
+  copiesFileId: v.optional(v.string()),
   resourcesFolderId: v.optional(v.string()),
   editablesFolderId: v.optional(v.string()),
   deploymentFolderId: v.optional(v.string()),
+  copiesFolderId: v.optional(v.string()),
 });
 /** Client (and optionally brand) of a campaign: chosen when it is created, it never changes. */
 export const campaignClient = v.object({

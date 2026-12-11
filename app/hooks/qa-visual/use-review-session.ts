@@ -20,7 +20,7 @@ import type { ReviewLocation } from "@/app/lib/qa-visual/review-location";
 import type { Anchor } from "@/convex/qaVisual/model/collaboration";
 import type { Id } from "@/convex/_generated/dataModel";
 type LeftTab = "Archivos" | "Resumen" | "Recursos";
-type RightTab = "Comentarios" | "Detalles" | "Versiones" | "Historial";
+type RightTab = "Comentarios" | "Detalles" | "Copy" | "Versiones" | "Historial";
 
 export function useReviewSession(
   pieces: Piece[],

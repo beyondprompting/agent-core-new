@@ -8,6 +8,10 @@ const driveUrl = "https://www.googleapis.com/drive/v3/files";
 const fields =
   "id,name,mimeType,size,createdTime,modifiedTime,version,md5Checksum,parents,trashed,capabilities(canListChildren,canAddChildren,canEdit),shortcutDetails(targetId,targetMimeType),imageMediaMetadata(width,height)";
 export const folderMime = "application/vnd.google-apps.folder";
+export const googleDocMime = "application/vnd.google-apps.document";
+export const docxMime =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+export const copyDocLimit = 10 * 1024 * 1024;
 /** Roles of the campaign subfolders. DESPLIEGUE also accepts the name VISUALES. */
 export const campaignFolders = ["RECURSOS", "EDITABLES", "DESPLIEGUE"] as const;
 export type CampaignFolder = (typeof campaignFolders)[number];
@@ -208,6 +212,9 @@ export async function listDriveFolder(id: string, foldersOnly = false) {
 }
 
 export async function downloadDriveFile(file: DriveFile, maxBytes: number) {
+  if (file.mimeType === googleDocMime) {
+    return exportGoogleDocAsDocx(file.id, maxBytes);
+  }
   const size = Number(file.size);
   if (!Number.isSafeInteger(size) || size <= 0 || size > maxBytes)
     throw new Error(
@@ -222,6 +229,25 @@ export async function downloadDriveFile(file: DriveFile, maxBytes: number) {
       createHash("md5").update(bytes).digest("hex") !== file.md5Checksum)
   )
     throw new Error("El archivo de Drive cambió durante la lectura.");
+  return bytes;
+}
+
+/** Exports a native Google Doc as .docx bytes (within maxBytes). */
+export async function exportGoogleDocAsDocx(
+  fileId: string,
+  maxBytes: number,
+): Promise<Buffer> {
+  const params = new URLSearchParams({ mimeType: docxMime });
+  const response = await request(
+    `${driveUrl}/${encodeURIComponent(fileId)}/export?${params}`,
+  );
+  await check(response);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length <= 0 || bytes.length > maxBytes) {
+    throw new Error(
+      "El documento de Google Docs exportado supera el tamaño admitido o está vacío.",
+    );
+  }
   return bytes;
 }
 
@@ -363,6 +389,13 @@ export function isCampaignFolder(file: DriveFile, role: CampaignFolder) {
   return (
     isFolder(file) && campaignFolderNames[role].includes(normalize(file.name))
   );
+}
+
+/** Optional 4th folder: matches COPIES, COPY, "3. COPIES", "4. COPIES", etc. */
+export function isCopiesFolder(file: DriveFile) {
+  if (!isFolder(file)) return false;
+  const n = normalize(file.name);
+  return /^(?:\d+\s+)?COP(?:Y|IES)$/.test(n);
 }
 
 export function isDriveFolder(file: DriveFile) {

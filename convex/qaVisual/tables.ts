@@ -5,6 +5,8 @@ import { importStage } from "./model/importProgress";
 import { v } from "convex/values";
 import {
   attempt,
+  copyFinding,
+  copyItem,
   finding,
   input,
   rule,
@@ -656,4 +658,55 @@ export const qaVisualTables = {
       "input.contextKey",
       "status",
     ]),
+  qaVisualCopyBlocks: defineTable({
+    campaignId: v.id("qaVisualCampaigns"),
+    sourceFileId: v.optional(v.string()),
+    sourceFileName: v.optional(v.string()),
+    sourceVersion: v.optional(v.string()),
+    blockKey: v.string(),
+    order: v.number(),
+    heading: v.string(),
+    phase: v.optional(v.string()),
+    channel: v.optional(v.string()),
+    platform: v.optional(v.string()),
+    format: v.optional(v.string()),
+    product: v.optional(v.string()),
+    moment: v.optional(v.string()),
+    notes: v.optional(v.string()),
+    items: v.array(copyItem),
+    updatedAt: v.number(),
+  })
+    .index("by_campaign", ["campaignId"])
+    .index("by_campaign_key", ["campaignId", "blockKey"]),
+  qaVisualPieceCopies: defineTable({
+    campaignId: v.id("qaVisualCampaigns"),
+    pieceKey: v.string(),
+    pieceName: v.string(),
+    blockKey: v.optional(v.string()),
+    linkSource: v.union(
+      v.literal("auto"),
+      v.literal("manual"),
+      v.literal("csv"),
+      v.literal("none"),
+    ),
+    linkReason: v.optional(v.string()),
+    items: v.array(copyItem),
+    formattedCsvText: v.string(),
+    matrixCopyRule: v.optional(v.string()),
+    matrixCommentRule: v.optional(v.string()),
+    qaStatus: v.union(
+      v.literal("pending"),
+      v.literal("passed"),
+      v.literal("issues"),
+      v.literal("no_copy"),
+    ),
+    qaFindings: v.array(copyFinding),
+    qaSummary: v.optional(v.string()),
+    qaReviewedAt: v.optional(v.number()),
+    csvSyncedAt: v.optional(v.number()),
+    csvSyncWarning: v.optional(v.string()),
+    updatedAt: v.number(),
+  })
+    .index("by_campaign", ["campaignId"])
+    .index("by_campaign_piece", ["campaignId", "pieceKey"]),
 };

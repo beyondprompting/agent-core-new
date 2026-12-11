@@ -91,6 +91,32 @@ export const production = v.object({
   format: v.string(),
   width: v.number(),
   height: v.number(),
+  copy: v.optional(v.string()),
+});
+
+export const copyItem = v.object({
+  id: v.string(),
+  kind: v.string(),
+  version: v.optional(v.string()),
+  declaredLimit: v.optional(v.number()),
+  text: v.string(),
+});
+
+export const copyFinding = v.object({
+  id: v.string(),
+  kind: v.union(
+    v.literal("char_limit"),
+    v.literal("punctuation_rule"),
+    v.literal("spelling"),
+    v.literal("matrix_rule"),
+    v.literal("coherence"),
+  ),
+  severity: v.union(v.literal("error"), v.literal("warning")),
+  method: v.union(v.literal("deterministic"), v.literal("model")),
+  itemId: v.optional(v.string()),
+  message: v.string(),
+  suggestion: v.optional(v.string()),
+  source: v.optional(v.string()),
 });
 export const clientRequirement = v.object({
   id: v.string(),

@@ -36,9 +36,11 @@ type RegistrationResult =
 const selection = {
   excelFileId: v.optional(v.string()),
   csvFileId: v.optional(v.string()),
+  copiesFileId: v.optional(v.string()),
   resourcesFolderId: v.optional(v.string()),
   editablesFolderId: v.optional(v.string()),
   deploymentFolderId: v.optional(v.string()),
+  copiesFolderId: v.optional(v.string()),
 };
 const folderUrl = (id: string) =>
   `https://drive.google.com/drive/folders/${id}`;

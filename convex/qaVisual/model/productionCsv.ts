@@ -12,6 +12,7 @@ export type ProductionFields = {
   format: string;
   width: number;
   height: number;
+  copy?: string;
   csvLine?: number;
   duplicates?: { csvLine: number; values: Record<string, string> }[];
 };
@@ -131,6 +132,7 @@ export function productionFields(
 ): ProductionFields {
   const size = (value?: string) =>
     /^\d+$/.test(value ?? "") ? Number(value) : 0;
+  const copyValue = (values.COPY ?? values.COPIES ?? "").trim();
   return {
     product: values.TXT_PRODUCTO ?? "",
     price: values.TXT_PRECIO ?? "",
@@ -143,6 +145,7 @@ export function productionFields(
     format: values.FORMATO_TIPO?.toUpperCase() ?? "",
     width: size(values.ANCHO_PX),
     height: size(values.ALTO_PX),
+    ...(copyValue ? { copy: copyValue } : {}),
     ...(csvLine !== undefined ? { csvLine } : {}),
   };
 }

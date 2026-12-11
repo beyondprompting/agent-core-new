@@ -15,19 +15,26 @@ export type FolderInspection = FunctionReturnType<
 export type SourceSelection = {
   excelFileId?: string;
   csvFileId?: string;
+  copiesFileId?: string;
   resourcesFolderId?: string;
   editablesFolderId?: string;
   deploymentFolderId?: string;
+  copiesFolderId?: string;
 };
 
-type Role = "RECURSOS" | "EDITABLES" | "DESPLIEGUE";
+type Role = "RECURSOS" | "EDITABLES" | "DESPLIEGUE" | "COPIES";
 const roles: Record<
   Role,
   {
-    folderKey: "resourcesFolderId" | "editablesFolderId" | "deploymentFolderId";
-    fileKey?: "excelFileId" | "csvFileId";
+    folderKey:
+      | "resourcesFolderId"
+      | "editablesFolderId"
+      | "deploymentFolderId"
+      | "copiesFolderId";
+    fileKey?: "excelFileId" | "csvFileId" | "copiesFileId";
     label: string;
     names: string;
+    optional?: boolean;
   }
 > = {
   RECURSOS: {
@@ -46,6 +53,13 @@ const roles: Record<
     folderKey: "deploymentFolderId",
     label: "Carpeta de las piezas",
     names: "DESPLIEGUE o VISUALES",
+  },
+  COPIES: {
+    folderKey: "copiesFolderId",
+    fileKey: "copiesFileId",
+    label: "Carpeta de Copies (opcional)",
+    names: "COPIES",
+    optional: true,
   },
 };
 const isRole = (key: string): key is Role => key in roles;
@@ -67,6 +81,7 @@ export function FolderChecklist({
     "RECURSOS",
     "EDITABLES",
     "DESPLIEGUE",
+    "COPIES",
     "duplicates",
     "ignored",
   ];
@@ -101,7 +116,9 @@ export function FolderChecklist({
               ? inspection.matrices
               : source === "csvFileId"
                 ? inspection.csvs
-                : [];
+                : source === "copiesFileId"
+                  ? (inspection.copiesDocs ?? [])
+                  : [];
           const showFolder =
             role &&
             (!["ok", "info"].includes(check.status) ||
@@ -145,29 +162,39 @@ export function FolderChecklist({
                     candidates.length > 0 && (
                       <label className="qc-control">
                         <span>
-                          {source === "excelFileId" ? "Matriz" : "CSV"} ·{" "}
-                          {candidates.length}{" "}
+                          {source === "excelFileId"
+                            ? "Matriz"
+                            : source === "csvFileId"
+                              ? "CSV"
+                              : "Copies"}{" "}
+                          · {candidates.length}{" "}
                           {candidates.length === 1 ? "archivo" : "archivos"}
                         </span>
                         <select
                           aria-label={
                             source === "excelFileId"
                               ? "Matriz del cliente"
-                              : "CSV de producción"
+                              : source === "csvFileId"
+                                ? "CSV de producción"
+                                : "Documento de copies"
                           }
                           value={selection[source] ?? ""}
                           disabled={disabled}
-                          onChange={(event) =>
-                            onSelect({
-                              ...selection,
-                              [source]: event.target.value,
-                            })
-                          }
+                          onChange={(event) => {
+                            const next = { ...selection };
+                            if (event.target.value)
+                              next[source] = event.target.value;
+                            else delete next[source];
+                            onSelect(next);
+                          }}
                         >
-                          <option value="" disabled>
-                            Elegí{" "}
-                            {source === "excelFileId" ? "una matriz" : "un CSV"}
-                            …
+                          <option
+                            value=""
+                            disabled={source !== "copiesFileId"}
+                          >
+                            {source === "copiesFileId"
+                              ? "Sin documento (opcional)"
+                              : `Elegí ${source === "excelFileId" ? "una matriz" : "un CSV"}…`}
                           </option>
                           {candidates.map((file) => (
                             <option key={file.id} value={file.id}>

@@ -515,6 +515,7 @@ function ReviewWorkspace({
           </section>
           {rightOpen && (
             <PiecePanel
+              campaignId={campaignId}
               session={session}
               findings={session.detail?.review?.findings}
             />

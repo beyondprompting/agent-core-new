@@ -417,6 +417,24 @@ export const purgeBatch = internalMutation({
       return reschedule();
     }
 
+    // 8b. Copies (blocks + piece copy links/reviews)
+    const copyBlocks = await ctx.db
+      .query("qaVisualCopyBlocks")
+      .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
+      .take(remaining);
+    if (copyBlocks.length > 0) {
+      for (const block of copyBlocks) await ctx.db.delete(block._id);
+      return reschedule();
+    }
+    const pieceCopies = await ctx.db
+      .query("qaVisualPieceCopies")
+      .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
+      .take(remaining);
+    if (pieceCopies.length > 0) {
+      for (const pc of pieceCopies) await ctx.db.delete(pc._id);
+      return reschedule();
+    }
+
     // 8. Rule sets & legacy asset versions
     const ruleSets = await ctx.db
       .query("qaVisualRuleSets")

@@ -6,7 +6,9 @@ import {
   DriveRequestError,
   resolveFolderShortcut,
   folderMime,
+  googleDocMime,
   isCampaignFolder,
+  isCopiesFolder,
   isDriveFolder,
   getDriveFile,
   listDriveFolder,
@@ -87,10 +89,12 @@ async function readCampaignRoot(id: string) {
 export type SourceSelection = {
   excelFileId?: string;
   csvFileId?: string;
+  copiesFileId?: string;
   /** Folders chosen by the user when the campaign does not use the usual names. */
   resourcesFolderId?: string;
   editablesFolderId?: string;
   deploymentFolderId?: string;
+  copiesFolderId?: string;
 };
 
 const isGoogleDocOrShortcut = (file: DriveFile) =>
@@ -121,6 +125,14 @@ function csvCandidatesOf(files: DriveFile[]) {
       /\.csv$/i.test(file.name),
   );
 }
+function copyDocCandidatesOf(files: DriveFile[]) {
+  return files.filter(
+    (file) =>
+      !file.name.startsWith("~$") &&
+      file.mimeType !== "application/vnd.google-apps.shortcut" &&
+      (/\.docx$/i.test(file.name) || file.mimeType === googleDocMime),
+  );
+}
 function pick(candidates: DriveFile[], chosen?: string) {
   if (chosen) return candidates.find((file) => file.id === chosen) ?? null;
   if (candidates.length === 1) return candidates[0];
@@ -128,7 +140,7 @@ function pick(candidates: DriveFile[], chosen?: string) {
 }
 
 export type FolderCheck = {
-  key: "folder" | CampaignFolder | "duplicates" | "ignored";
+  key: "folder" | CampaignFolder | "COPIES" | "duplicates" | "ignored";
   status: "ok" | "missing" | "choose" | "info";
   title: string;
   detail?: string;
@@ -146,6 +158,7 @@ export type FolderInspection =
       folders: FolderOption[];
       matrices: { id: string; name: string }[];
       csvs: { id: string; name: string }[];
+      copiesDocs?: { id: string; name: string }[];
       images: number;
       selection: SourceSelection;
       /** Subfolder breakdown and duplicate detection across the pieces folder tree. */
@@ -414,8 +427,47 @@ export async function readFolderState(url: string, selection: SourceSelection) {
       }
     }),
   );
+  // Optional 4th folder: COPIES (never blocks campaign creation or sync)
+  let copiesFolder: RoleFolder = { ok: false, problem: "missing" };
+  let copiesFiles: DriveFile[] = [];
+  if (selection.copiesFolderId) {
+    // Reuse the same tree-bounded resolution as required folders
+    copiesFolder = await resolveRoleFolder(
+      root,
+      children,
+      "RECURSOS", // unused when chosenId is passed
+      selection.copiesFolderId,
+    );
+  } else {
+    const matches = children.filter(isCopiesFolder);
+    if (matches.length === 1) {
+      const opened = await openFolder(matches[0]);
+      if (typeof opened === "string") {
+        copiesFolder = { ok: false, problem: opened };
+      } else {
+        copiesFolder = {
+          ok: true,
+          id: opened.id,
+          name: matches[0].name,
+          chosen: false,
+          canAddChildren: Boolean(opened.capabilities?.canAddChildren),
+        };
+      }
+    } else if (matches.length > 1) {
+      copiesFolder = { ok: false, problem: "ambiguous", count: matches.length };
+    }
+  }
+  if (copiesFolder.ok) {
+    try {
+      copiesFiles = await list(copiesFolder.id);
+    } catch {
+      copiesFolder = { ok: false, problem: "unreadable" };
+    }
+  }
+
   const matrices = matrixCandidates(listings.get("RECURSOS") ?? []);
   const csvs = csvCandidatesOf(listings.get("EDITABLES") ?? []);
+  const copiesDocs = copyDocCandidatesOf(copiesFiles);
   const deployment = deploymentTree?.uniqueImages ?? [];
   return {
     root,
@@ -425,10 +477,13 @@ export async function readFolderState(url: string, selection: SourceSelection) {
     listings,
     matrices,
     csvs,
+    copiesFolder,
+    copiesDocs,
     deployment,
     deploymentTree,
     matrix: pick(matrices, selection.excelFileId),
     csv: pick(csvs, selection.csvFileId),
+    copyDoc: pick(copiesDocs, selection.copiesFileId),
   };
 }
 
@@ -448,10 +503,13 @@ export async function inspectDriveFolder(
     listings,
     matrices,
     csvs,
+    copiesFolder,
+    copiesDocs,
     deployment,
     deploymentTree,
     matrix,
     csv,
+    copyDoc,
   } = state;
   const checks: FolderCheck[] = [
     {
@@ -598,11 +656,49 @@ export async function inspectDriveFolder(
       title: `${ignored.length} ${ignored.length === 1 ? "archivo" : "archivos"} de ${named("DESPLIEGUE")} no se analizan`,
       detail: "Solo se revisan imágenes PNG y JPEG; otros formatos se ignoran.",
     });
+  // Optional COPIES check — ALWAYS status "ok" or "info", NEVER blocks campaign creation
+  if (copiesFolder.ok) {
+    checks.push({
+      key: "COPIES",
+      folderId: copiesFolder.id,
+      ...(copiesDocs.length === 0
+        ? {
+            status: "info" as const,
+            title: `${copiesFolder.name} (opcional) · sin documento de copies`,
+            detail:
+              "No hay archivos .docx ni Google Docs en esta carpeta. Podés registrar la campaña igual.",
+          }
+        : copyDoc
+          ? {
+              status: "ok" as const,
+              title: `${copiesFolder.name} (opcional) · documento de copies`,
+              detail: copyDoc.name,
+            }
+          : {
+              status: "info" as const,
+              title: `${copiesFolder.name} (opcional) · ${copiesDocs.length} documentos de copies`,
+              detail:
+                "Podés elegir cuál usar o registrar la campaña sin copies y configurarlo después.",
+            }),
+    });
+  } else {
+    checks.push({
+      key: "COPIES",
+      status: "info",
+      title: "COPIES (opcional) · sin carpeta seleccionada",
+      detail:
+        "No se detectó una carpeta COPIES. Es opcional: podés elegir una o crear la campaña sin copies.",
+    });
+  }
+
   const chosenFolders: SourceSelection = {};
   for (const role of campaignFolders) {
     const result = roles[role];
     if (result.ok && result.chosen)
       chosenFolders[folderSelectionKey[role]] = result.id;
+  }
+  if (copiesFolder.ok && copiesFolder.chosen) {
+    chosenFolders.copiesFolderId = copiesFolder.id;
   }
   return {
     ok:
@@ -614,11 +710,13 @@ export async function inspectDriveFolder(
     folders: await folderOptions(root, state.children, state.list),
     matrices: matrices.map(({ id, name }) => ({ id, name })),
     csvs: csvs.map(({ id, name }) => ({ id, name })),
+    copiesDocs: copiesDocs.map(({ id, name }) => ({ id, name })),
     images: images.length,
     selection: {
       ...chosenFolders,
       ...(matrix ? { excelFileId: matrix.id } : {}),
       ...(csv ? { csvFileId: csv.id } : {}),
+      ...(copyDoc ? { copiesFileId: copyDoc.id } : {}),
     },
     ...(summary ? { deploymentSummary: summary } : {}),
     mapping: await folderMapping(state, excluded, overrides, sources),

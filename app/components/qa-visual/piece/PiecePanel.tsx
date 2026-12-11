@@ -1,14 +1,17 @@
 import { CommentsPanel } from "@/app/components/qa-visual/comments/CommentsPanel";
 
+import { PieceCopyPanel } from "./PieceCopyPanel";
 import { PieceDetails, type PieceFinding } from "./PieceDetails";
 import { PieceHistory } from "./PieceHistory";
 import { PieceVersions } from "./PieceVersions";
 import type { ReviewSession } from "@/app/hooks/qa-visual/use-review-session";
 
 export function PiecePanel({
+  campaignId,
   session,
   findings,
 }: {
+  campaignId: string;
   session: ReviewSession;
   findings?: PieceFinding[];
 }) {
@@ -27,18 +30,18 @@ export function PiecePanel({
   return (
     <aside className="comments-panel" aria-label="Comentarios y hallazgos">
       <div className="panel-tabs right-tabs">
-        {(["Comentarios", "Detalles", "Versiones", "Historial"] as const).map(
-          (tab) => (
-            <button
-              key={tab}
-              className={rightTab === tab ? "active" : ""}
-              onClick={() => setRightTab(tab)}
-            >
-              {tab}
-              {tab === "Comentarios" && <span>{pieceComments.length}</span>}
-            </button>
-          ),
-        )}
+        {(
+          ["Comentarios", "Detalles", "Copy", "Versiones", "Historial"] as const
+        ).map((tab) => (
+          <button
+            key={tab}
+            className={rightTab === tab ? "active" : ""}
+            onClick={() => setRightTab(tab)}
+          >
+            {tab}
+            {tab === "Comentarios" && <span>{pieceComments.length}</span>}
+          </button>
+        ))}
       </div>
       {rightTab === "Comentarios" ? (
         <CommentsPanel session={session} />
@@ -54,6 +57,11 @@ export function PiecePanel({
             setLeftOpen(true);
             setLeftTab("Recursos");
           }}
+        />
+      ) : rightTab === "Copy" ? (
+        <PieceCopyPanel
+          campaignId={campaignId}
+          pieceName={piece.name}
         />
       ) : rightTab === "Versiones" ? (
         <PieceVersions session={session} />

@@ -62,9 +62,11 @@ const selectionKey = (url: string, selection: SourceSelection) =>
     url.trim(),
     selection.excelFileId ?? "",
     selection.csvFileId ?? "",
+    selection.copiesFileId ?? "",
     selection.resourcesFolderId ?? "",
     selection.editablesFolderId ?? "",
     selection.deploymentFolderId ?? "",
+    selection.copiesFolderId ?? "",
   ]);
 
 export function CampaignForm({
