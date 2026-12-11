@@ -129,7 +129,17 @@ export const snapshot = v.object({
   format: v.string(),
 });
 
-export const sourceKind = v.union(v.literal("excel"), v.literal("csv"));
+export const sourceKind = v.union(
+  v.literal("excel"),
+  v.literal("csv"),
+  v.literal("copy_doc"),
+  v.literal("ppt"),
+  v.literal("pdf"),
+);
+export const sourceProfile = v.union(
+  v.literal("matrix_csv"),
+  v.literal("ppt_brief"),
+);
 export const pieceFile = v.object({
   createdAt: v.optional(v.number()),
   mimeType: v.optional(v.string()),

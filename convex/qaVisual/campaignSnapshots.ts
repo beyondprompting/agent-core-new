@@ -6,13 +6,12 @@ import {
   readPieces,
   sourceDetails,
 } from "./importRead";
-import { publishPiece, humanState } from "./pieces";
+import { humanState } from "./pieces";
 import {
   ANALYSIS_POLICY_VERSION,
   structuredRequirements,
 } from "./model/contracts";
 import { ConvexError, v } from "convex/values";
-import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import {
   internalMutation,
@@ -24,8 +23,6 @@ import {
 } from "../_generated/server";
 import { qaCampaign, requireQaUser } from "./access";
 import { findImageCopy } from "./imageCopies";
-import { queueImageWarmup } from "./imageWarmup";
-import { campaignPiece, rule } from "./validators";
 import { importStage } from "./model/importProgress";
 import { mappingLocked } from "./model/mappingStatus";
 
@@ -54,7 +51,7 @@ export async function queueSync(
     campaignId,
     reprocess && campaign.currentImportId
       ? "reprocess"
-      : campaign.currentImportId || campaign.currentSnapshotId
+      : campaign.currentImportId
         ? "manual"
         : "register",
     requestedBy,
@@ -132,104 +129,6 @@ export const requestedCampaign = internalQuery({
           sourceSelection: campaign.sourceSelection ?? {},
         }
       : null;
-  },
-});
-
-function findSnapshot(
-  ctx: QueryCtx,
-  campaignId: Id<"qaVisualCampaigns">,
-  fingerprint: string,
-) {
-  return ctx.db
-    .query("qaVisualCampaignSnapshots")
-    .withIndex("by_campaign_fingerprint", (q) =>
-      q.eq("campaignId", campaignId).eq("fingerprint", fingerprint),
-    )
-    .unique();
-}
-
-export const reuse = internalMutation({
-  args: { ...syncRequest, fingerprint: v.string() },
-  handler: async (ctx, { campaignId, startedAt, fingerprint }) => {
-    const campaign = await ctx.db.get(campaignId);
-    if (campaign?.status !== "active" || campaign.sync?.startedAt !== startedAt)
-      return true;
-    const snapshot = await findSnapshot(ctx, campaignId, fingerprint);
-    if (!snapshot) return false;
-    const pieces = await ctx.db
-      .query("qaVisualCampaignPieces")
-      .withIndex("by_snapshot", (q) => q.eq("snapshotId", snapshot._id))
-      .collect();
-    const activeIds = new Set<string>();
-    const present = new Set(pieces.map((piece) => piece.file.driveId));
-    for (const piece of pieces)
-      if (piece.input.policyVersion === ANALYSIS_POLICY_VERSION)
-        activeIds.add(await publishPiece(ctx, campaign, piece._id, present));
-    const previous = await ctx.db
-      .query("qaVisualPieces")
-      .withIndex("by_campaign", (q) =>
-        q.eq("campaignId", campaignId).eq("status", "active"),
-      )
-      .collect();
-    for (const piece of previous)
-      if (!activeIds.has(piece._id))
-        await ctx.db.patch(piece._id, { status: "removed" });
-    await ctx.db.patch(campaignId, {
-      currentSnapshotId: snapshot._id,
-      lastSyncedAt: Date.now(),
-      sync: undefined,
-    });
-    await queueImageWarmup(ctx, snapshot._id);
-    return true;
-  },
-});
-
-export const publish = internalMutation({
-  args: {
-    ...syncRequest,
-    fingerprint: v.string(),
-    excelDocumentId: v.id("qaVisualSourceDocuments"),
-    csvDocumentId: v.id("qaVisualSourceDocuments"),
-    deploymentFolderId: v.string(),
-    ruleVersion: v.string(),
-    rules: v.array(rule),
-    notices: v.array(v.string()),
-    pieces: v.array(campaignPiece),
-  },
-  handler: async (ctx, { startedAt, pieces, ...data }) => {
-    const campaign = await ctx.db.get(data.campaignId);
-    if (campaign?.status !== "active" || campaign.sync?.startedAt !== startedAt)
-      return;
-    const existing = await findSnapshot(ctx, data.campaignId, data.fingerprint);
-    const snapshotId =
-      existing?._id ?? (await ctx.db.insert("qaVisualCampaignSnapshots", data));
-    if (!existing) {
-      const activeIds = new Set<string>();
-      const present = new Set(pieces.map((piece) => piece.file.driveId));
-      for (const [order, piece] of pieces.entries()) {
-        const itemId = await ctx.db.insert("qaVisualCampaignPieces", {
-          snapshotId,
-          order,
-          ...piece,
-        });
-        activeIds.add(await publishPiece(ctx, campaign, itemId, present));
-      }
-      const previousPieces = await ctx.db
-        .query("qaVisualPieces")
-        .withIndex("by_campaign", (q) =>
-          q.eq("campaignId", campaign._id).eq("status", "active"),
-        )
-        .collect();
-      for (const piece of previousPieces)
-        if (!activeIds.has(piece._id))
-          await ctx.db.patch(piece._id, { status: "removed" });
-    }
-    await ctx.db.patch(campaign._id, {
-      currentSnapshotId: snapshotId,
-      lastSyncedAt: Date.now(),
-      sync: undefined,
-    });
-    await queueImageWarmup(ctx, snapshotId);
   },
 });
 
@@ -342,31 +241,6 @@ export const viewer = query({
           };
         }),
       ),
-    };
-  },
-});
-
-export const storedSources = internalQuery({
-  args: { campaignId: v.id("qaVisualCampaigns") },
-  handler: async (ctx, { campaignId }) => {
-    const campaign = await ctx.db.get(campaignId);
-    const snapshot =
-      campaign?.currentSnapshotId &&
-      (await ctx.db.get(campaign.currentSnapshotId));
-    if (!campaign || !snapshot) return null;
-    const excel = await ctx.db.get(snapshot.excelDocumentId),
-      csv = await ctx.db.get(snapshot.csvDocumentId);
-    if (!excel || !csv) return null;
-    const pieces = await ctx.db
-      .query("qaVisualCampaignPieces")
-      .withIndex("by_snapshot", (q) => q.eq("snapshotId", snapshot._id))
-      .collect();
-    return {
-      campaignName: campaign.name,
-      snapshot,
-      excel,
-      csv,
-      files: pieces.map((p) => p.file),
     };
   },
 });

@@ -142,27 +142,16 @@ export const mediaStorage = internalQuery({
     if (!campaign || campaign.status !== "active" || !publishedId(campaign))
       return null;
     const snapshotId = publishedId(campaign)!;
-    const newId = ctx.db.normalizeId("qaVisualImports", snapshotId);
-    const piece = newId
-      ? await ctx.db
-          .query("qaVisualImportPieces")
-          .withIndex("by_drive_version", (q) =>
-            q
-              .eq("importId", newId)
-              .eq("file.driveId", id)
-              .eq("file.driveVersion", version),
-          )
-          .first()
-      : await ctx.db
-          .query("qaVisualCampaignPieces")
-          .withIndex("by_drive_version", (q) =>
-            q
-              .eq("snapshotId", snapshotId as Id<"qaVisualCampaignSnapshots">)
-              .eq("file.driveId", id)
-              .eq("file.driveVersion", version),
-          )
-          .first();
-    if (!piece || ("disposition" in piece && piece.disposition !== "active"))
+    const piece = await ctx.db
+      .query("qaVisualImportPieces")
+      .withIndex("by_drive_version", (q) =>
+        q
+          .eq("importId", snapshotId)
+          .eq("file.driveId", id)
+          .eq("file.driveVersion", version),
+      )
+      .first();
+    if (!piece || piece.disposition !== "active")
       return null;
     const copy = await findImageCopy(ctx, {
       campaign: campaign.reviewKey,

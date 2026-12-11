@@ -357,29 +357,7 @@ export const purgeBatch = internalMutation({
       return reschedule();
     }
 
-    // 5. Legacy snapshots + campaign pieces
-    const snapshots = await ctx.db
-      .query("qaVisualCampaignSnapshots")
-      .withIndex("by_campaign_fingerprint", (q) =>
-        q.eq("campaignId", campaignId),
-      )
-      .take(10);
-    if (snapshots.length > 0) {
-      for (const snap of snapshots) {
-        const snapPieces = await ctx.db
-          .query("qaVisualCampaignPieces")
-          .withIndex("by_snapshot", (q) => q.eq("snapshotId", snap._id))
-          .take(remaining);
-        if (snapPieces.length > 0) {
-          for (const sp of snapPieces) await ctx.db.delete(sp._id);
-          return reschedule();
-        }
-        await ctx.db.delete(snap._id);
-      }
-      return reschedule();
-    }
-
-    // 6. Analysis runs + remaining reviews
+    // 5. Analysis runs + remaining reviews
     const runs = await ctx.db
       .query("qaVisualRuns")
       .withIndex("by_campaign", (q) => q.eq("campaign", reviewKey))
@@ -439,28 +417,7 @@ export const purgeBatch = internalMutation({
       return reschedule();
     }
 
-    // 9. Legacy source documents + client requirements + storage blobs
-    const sourceDocs = await ctx.db
-      .query("qaVisualSourceDocuments")
-      .withIndex("by_drive_version", (q) => q.eq("campaign", reviewKey))
-      .take(20);
-    if (sourceDocs.length > 0) {
-      for (const doc of sourceDocs) {
-        const reqs = await ctx.db
-          .query("qaVisualClientRequirements")
-          .withIndex("by_document", (q) => q.eq("documentId", doc._id))
-          .take(remaining);
-        if (reqs.length > 0) {
-          for (const req of reqs) await ctx.db.delete(req._id);
-          return reschedule();
-        }
-        await deleteStorageSafe(ctx, doc.storageId);
-        await ctx.db.delete(doc._id);
-      }
-      return reschedule();
-    }
-
-    // 10. Rule sets & legacy asset versions
+    // 8. Rule sets & legacy asset versions
     const ruleSets = await ctx.db
       .query("qaVisualRuleSets")
       .withIndex("by_campaign_version", (q) => q.eq("campaign", reviewKey))

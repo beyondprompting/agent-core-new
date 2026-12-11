@@ -69,7 +69,7 @@ async function source(
   campaignId: Id<"qaVisualCampaigns">,
   kind: "excel" | "csv",
   file: DriveFile,
-  stored?: Doc<"qaVisualSourceFiles"> | Doc<"qaVisualSourceDocuments">,
+  stored?: Doc<"qaVisualSourceFiles">,
 ) {
   if (!file.version) throw new Error("La fuente no tiene versión de Drive.");
   const known = await ctx.runQuery(internal.qaVisual.sourceFiles.find, {
@@ -243,10 +243,8 @@ export const run = internalAction({
         let ignoredFiles: { name: string; reason: string }[] = [];
         let stored:
           | {
-              excel:
-                | Doc<"qaVisualSourceFiles">
-                | Doc<"qaVisualSourceDocuments">;
-              csv: Doc<"qaVisualSourceFiles"> | Doc<"qaVisualSourceDocuments">;
+              excel: Doc<"qaVisualSourceFiles">;
+              csv: Doc<"qaVisualSourceFiles">;
             }
           | undefined;
         if (

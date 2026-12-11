@@ -5,13 +5,12 @@ import { importStage } from "./model/importProgress";
 import { v } from "convex/values";
 import {
   attempt,
-  clientRequirement,
   finding,
   input,
   rule,
   snapshot,
-  sourceCell,
   sourceKind,
+  sourceProfile,
   pieceFile,
   status,
 } from "./validators";
@@ -85,8 +84,11 @@ export const qaVisualTables = {
     fingerprint: v.optional(v.string()),
     parserVersion: v.string(),
     templateVersion: v.string(),
+    sourceProfile: v.optional(sourceProfile),
     excelFileId: v.optional(v.id("qaVisualSourceFiles")),
     csvFileId: v.optional(v.id("qaVisualSourceFiles")),
+    copiesFileId: v.optional(v.id("qaVisualSourceFiles")),
+    briefFileId: v.optional(v.id("qaVisualSourceFiles")),
     deploymentFolderId: v.optional(v.string()),
     driveFolderName: v.optional(v.string()),
     ruleVersion: v.optional(v.string()),
@@ -275,10 +277,12 @@ export const qaVisualTables = {
     requestId: v.optional(v.string()),
   })
     .index("by_version", ["pieceVersionId", "status"])
+    .index("by_campaign", ["campaignId"])
     .index("by_finding", ["origin.reviewId", "origin.ruleId"])
     .index("by_item", ["deliveryItemId", "status"])
     .index("by_request", ["createdBy", "requestId"]),
   qaVisualComments: defineTable({
+    campaignId: v.optional(v.id("qaVisualCampaigns")),
     threadId: v.id("qaVisualThreads"),
     pieceVersionId: v.id("qaVisualPieceVersions"),
     authorId: v.id("users"),
@@ -304,6 +308,7 @@ export const qaVisualTables = {
   })
     .index("by_thread", ["threadId"])
     .index("by_version", ["pieceVersionId"])
+    .index("by_campaign", ["campaignId"])
     .index("by_request", ["authorId", "requestId"]),
   qaVisualDecisions: defineTable({
     campaignId: v.id("qaVisualCampaigns"),
@@ -369,9 +374,11 @@ export const qaVisualTables = {
       v.union(v.literal("active"), v.literal("archived")),
     ),
     createdBy: v.id("users"),
-    currentSnapshotId: v.optional(v.id("qaVisualCampaignSnapshots")),
+    /** Deprecated legacy stage-1 pointer; kept optional for dev compatibility, never read/written. */
+    currentSnapshotId: v.optional(v.string()),
     currentImportId: v.optional(v.id("qaVisualImports")),
     activeImportId: v.optional(v.id("qaVisualImports")),
+    sourceProfile: v.optional(sourceProfile),
     driveFolderName: v.optional(v.string()),
     sync: v.optional(
       v.object({
@@ -404,10 +411,13 @@ export const qaVisualTables = {
       v.object({
         excelFileId: v.optional(v.string()),
         csvFileId: v.optional(v.string()),
+        copiesFileId: v.optional(v.string()),
+        briefFileId: v.optional(v.string()),
         // Folders chosen by the user when the campaign does not use the usual names.
         resourcesFolderId: v.optional(v.string()),
         editablesFolderId: v.optional(v.string()),
         deploymentFolderId: v.optional(v.string()),
+        copiesFolderId: v.optional(v.string()),
       }),
     ),
     client: v.optional(
@@ -428,7 +438,8 @@ export const qaVisualTables = {
   })
     .index("by_review_key", ["reviewKey"])
     .index("by_drive_folder", ["driveFolderId"])
-    .index("by_status", ["status"]),
+    .index("by_status", ["status"])
+    .index("by_client_status", ["client.clientId", "status"]),
   // Audit of every authorized change of a production CSV (§5.5): ID_PIEZA or one of the
   // identity columns, copied from the matrix order the team chose.
   qaVisualCsvEdits: defineTable({
@@ -537,51 +548,9 @@ export const qaVisualTables = {
     choices: v.array(mappingChoice),
     updatedBy: v.id("users"),
   }).index("by_campaign", ["campaignId"]),
-  qaVisualSourceDocuments: defineTable({
-    campaign: v.string(),
-    name: v.string(),
-    hash: v.string(),
-    mappingVersion: v.optional(v.string()),
-    kind: v.optional(sourceKind),
-    driveFileId: v.optional(v.string()),
-    driveVersion: v.optional(v.string()),
-    bytes: v.optional(v.number()),
-    updatedAt: v.optional(v.number()),
-    storageId: v.id("_storage"),
-  }).index("by_drive_version", [
-    "campaign",
-    "kind",
-    "driveFileId",
-    "driveVersion",
-  ]),
-  qaVisualCampaignSnapshots: defineTable({
-    campaignId: v.id("qaVisualCampaigns"),
-    fingerprint: v.string(),
-    excelDocumentId: v.id("qaVisualSourceDocuments"),
-    csvDocumentId: v.id("qaVisualSourceDocuments"),
-    deploymentFolderId: v.string(),
-    ruleVersion: v.string(),
-    rules: v.array(rule),
-    notices: v.array(v.string()),
-    imageWarmupJobId: v.optional(v.id("_scheduled_functions")),
-    imageWarmupComplete: v.optional(v.boolean()),
-  }).index("by_campaign_fingerprint", ["campaignId", "fingerprint"]),
-  qaVisualCampaignPieces: defineTable({
-    snapshotId: v.id("qaVisualCampaignSnapshots"),
-    order: v.number(),
-    file: pieceFile,
-    input,
-    pieceId: v.optional(v.id("qaVisualPieces")),
-    pieceVersionId: v.optional(v.id("qaVisualPieceVersions")),
-  })
-    .index("by_snapshot", ["snapshotId", "order"])
-    .index("by_drive_version", [
-      "snapshotId",
-      "file.driveId",
-      "file.driveVersion",
-    ]),
   qaVisualImageCopies: defineTable({
     campaign: v.string(),
+    campaignId: v.optional(v.id("qaVisualCampaigns")),
     driveId: v.string(),
     driveVersion: v.string(),
     lease: v.optional(v.object({ token: v.string(), expiresAt: v.number() })),
@@ -597,13 +566,9 @@ export const qaVisualTables = {
     // Image pool job in flight and last terminal failure (§13).
     job: v.optional(v.object({ workId: v.string(), at: v.number() })),
     error: v.optional(v.string()),
-  }).index("by_version", ["campaign", "driveId", "driveVersion"]),
-  qaVisualClientRequirements: defineTable({
-    documentId: v.id("qaVisualSourceDocuments"),
-    cell: v.optional(sourceCell),
-    piece: v.optional(v.string()),
-    requirement: v.optional(clientRequirement),
-  }).index("by_document", ["documentId"]),
+  })
+    .index("by_version", ["campaign", "driveId", "driveVersion"])
+    .index("by_campaign_id", ["campaignId"]),
   qaVisualRuleSets: defineTable({
     campaign: v.string(),
     version: v.string(),
@@ -625,6 +590,7 @@ export const qaVisualTables = {
     ]),
   qaVisualRuns: defineTable({
     campaign: v.string(),
+    campaignId: v.optional(v.id("qaVisualCampaigns")),
     requestedBy: v.id("users"),
     snapshotId: v.optional(importId),
     ruleSetId: v.id("qaVisualRuleSets"),
@@ -650,6 +616,7 @@ export const qaVisualTables = {
   })
     .index("by_state", ["state"])
     .index("by_campaign_state", ["campaign", "state"])
+    .index("by_campaign_id_state", ["campaignId", "state"])
     .index("by_campaign", ["campaign"])
     .index("by_request", ["requestedBy", "requestId"]),
   qaVisualReviews: defineTable({
@@ -679,6 +646,7 @@ export const qaVisualTables = {
   })
     .index("by_version_input", ["pieceVersionId", "input.contextKey", "status"])
     .index("by_version", ["pieceVersionId"])
+    .index("by_campaign_id", ["campaignId"])
     .index("by_run", ["runId", "order"])
     .index("by_run_status", ["runId", "status", "order"])
     .index("by_piece", ["campaign", "input.name", "input.contextKey"])

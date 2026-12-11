@@ -72,26 +72,53 @@ async function setup() {
       createdBy: userId,
     });
     const storageId = await ctx.storage.store(new Blob(["source"]));
-    const source = await ctx.db.insert("qaVisualSourceDocuments", {
-      campaign: "campaign",
-      name: "source",
-      hash: "h",
-      storageId,
-    });
-    const snapshotId = await ctx.db.insert("qaVisualCampaignSnapshots", {
+    const source = await ctx.db.insert("qaVisualSourceFiles", {
       campaignId,
+      kind: "excel",
+      driveFileId: "source-file",
+      driveVersion: "1",
+      sha256: "h",
+      name: "source",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      bytes: 6,
+      modifiedAt: 1,
+      storageId,
+      parserVersion: "1",
+    });
+    const snapshotId = await ctx.db.insert("qaVisualImports", {
+      campaignId,
+      trigger: "register",
+      status: "ready",
       fingerprint: "initial",
-      excelDocumentId: source,
-      csvDocumentId: source,
+      parserVersion: "1",
+      templateVersion: "1",
+      excelFileId: source,
+      csvFileId: source,
       deploymentFolderId: "deployment",
       ruleVersion: "rules",
       rules: [],
       notices: [],
+      counts: {
+        images: 1,
+        linked: 1,
+        linkedWithNotices: 0,
+        blocked: 0,
+        csvRowsWithoutImage: 0,
+        ignoredFiles: 0,
+      },
+      manifest: [],
+      receipts: [],
+      ignoredFiles: [],
+      missingImages: [],
+      excludedPieceIds: [],
+      epoch: 1,
+      startedAt: 1,
+      updatedAt: 1,
       imageWarmupComplete: true,
     });
-    await ctx.db.patch(campaignId, { currentSnapshotId: snapshotId });
-    const itemId = await ctx.db.insert("qaVisualCampaignPieces", {
-      snapshotId,
+    await ctx.db.patch(campaignId, { currentImportId: snapshotId });
+    const itemId = await ctx.db.insert("qaVisualImportPieces", {
+      importId: snapshotId,
       order: 0,
       file: {
         name: "piece.png",
@@ -102,6 +129,21 @@ async function setup() {
         contentHash: "image-1",
       },
       input,
+      display: {
+        title: "piece.png",
+        fileName: "piece.png",
+        format: "Post",
+        width: 1080,
+        height: 1080,
+        channel: "META",
+        phase: "NOTORIEDAD",
+        inputHash: "input-1",
+        warning: 0,
+        blocking: 0,
+      },
+      disposition: "active",
+      requirementsHash: "req-1",
+      inputHash: "input-1",
     });
     const campaign = (await ctx.db.get(campaignId))!;
     const pieceId = await publishPiece(ctx, campaign, itemId, new Set(["image"]));
@@ -442,8 +484,8 @@ test("a new image gets a new version with no inherited approval; renaming preser
     driveId = "image",
   ) =>
     s.t.run(async (ctx) => {
-      const itemId = await ctx.db.insert("qaVisualCampaignPieces", {
-        snapshotId: s.snapshotId,
+      const itemId = await ctx.db.insert("qaVisualImportPieces", {
+        importId: s.snapshotId,
         order: 1,
         file: {
           name,
@@ -459,6 +501,21 @@ test("a new image gets a new version with no inherited approval; renaming preser
           contentHash: hash,
           contextKey: hash === "image-1" ? "input-1" : "input-2",
         },
+        display: {
+          title: name,
+          fileName: name,
+          format: "Post",
+          width: 1080,
+          height: 1080,
+          channel: "META",
+          phase: "NOTORIEDAD",
+          inputHash: hash === "image-1" ? "input-1" : "input-2",
+          warning: 0,
+          blocking: 0,
+        },
+        disposition: "active",
+        requirementsHash: "req-1",
+        inputHash: hash === "image-1" ? "input-1" : "input-2",
       });
       return publishPiece(
         ctx,
@@ -991,11 +1048,26 @@ test("a piece with AI, team and client approval cannot be sent again until one o
 
   // A new image in Drive is version 2, with its own AI, team and client approvals.
   const v2PieceId = await s.t.run(async (ctx) => {
-    const itemId = await ctx.db.insert("qaVisualCampaignPieces", {
-      snapshotId: s.snapshotId,
+    const itemId = await ctx.db.insert("qaVisualImportPieces", {
+      importId: s.snapshotId,
       order: 0,
       file: { name: "piece.png", bytes: 2, updatedAt: 2, driveId: "image", driveVersion: "2", contentHash: "image-2" },
       input: { ...input, contentHash: "image-2", contextKey: "input-2" },
+      display: {
+        title: "piece.png",
+        fileName: "piece.png",
+        format: "Post",
+        width: 1080,
+        height: 1080,
+        channel: "META",
+        phase: "NOTORIEDAD",
+        inputHash: "input-2",
+        warning: 0,
+        blocking: 0,
+      },
+      disposition: "active",
+      requirementsHash: "req-2",
+      inputHash: "input-2",
     });
     return publishPiece(ctx, (await ctx.db.get(s.campaignId))!, itemId, new Set(["image"]));
   });
@@ -1138,8 +1210,8 @@ test("runs.dashboard preserves campaign-wide AI counts and failedPieceIds after 
   const s = await setup();
   // Add a second piece to the snapshot and publish it.
   const second = await s.t.run(async (ctx) => {
-    const itemId = await ctx.db.insert("qaVisualCampaignPieces", {
-      snapshotId: s.snapshotId,
+    const itemId = await ctx.db.insert("qaVisualImportPieces", {
+      importId: s.snapshotId,
       order: 1,
       file: {
         name: "piece-2.png",
@@ -1150,6 +1222,21 @@ test("runs.dashboard preserves campaign-wide AI counts and failedPieceIds after 
         contentHash: "image-2",
       },
       input: { ...input, name: "piece-2.png", contentHash: "image-2", contextKey: "input-2" },
+      display: {
+        title: "piece-2.png",
+        fileName: "piece-2.png",
+        format: "Post",
+        width: 1080,
+        height: 1080,
+        channel: "META",
+        phase: "NOTORIEDAD",
+        inputHash: "input-2",
+        warning: 0,
+        blocking: 0,
+      },
+      disposition: "active",
+      requirementsHash: "req-2",
+      inputHash: "input-2",
     });
     const pieceId = await publishPiece(
       ctx,

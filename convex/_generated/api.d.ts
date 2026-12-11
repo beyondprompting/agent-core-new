@@ -113,7 +113,6 @@ import type * as qaVisual_campaignAssistant from "../qaVisual/campaignAssistant.
 import type * as qaVisual_campaignLifecycle from "../qaVisual/campaignLifecycle.js";
 import type * as qaVisual_campaignRegistration from "../qaVisual/campaignRegistration.js";
 import type * as qaVisual_campaignSnapshots from "../qaVisual/campaignSnapshots.js";
-import type * as qaVisual_campaignSync from "../qaVisual/campaignSync.js";
 import type * as qaVisual_campaigns from "../qaVisual/campaigns.js";
 import type * as qaVisual_clientAccess from "../qaVisual/clientAccess.js";
 import type * as qaVisual_clientChanges from "../qaVisual/clientChanges.js";
@@ -318,7 +317,6 @@ declare const fullApi: ApiFromModules<{
   "qaVisual/campaignLifecycle": typeof qaVisual_campaignLifecycle;
   "qaVisual/campaignRegistration": typeof qaVisual_campaignRegistration;
   "qaVisual/campaignSnapshots": typeof qaVisual_campaignSnapshots;
-  "qaVisual/campaignSync": typeof qaVisual_campaignSync;
   "qaVisual/campaigns": typeof qaVisual_campaigns;
   "qaVisual/clientAccess": typeof qaVisual_clientAccess;
   "qaVisual/clientChanges": typeof qaVisual_clientChanges;

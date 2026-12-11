@@ -54,312 +54,34 @@ import { CellChange, ValueChange } from "./ValueChange";
 import type { AssistantHandoff } from "./CampaignAssistant";
 import { diffSummary, diffText } from "@/app/lib/qa-visual/text-diff";
 
-type Mapping = NonNullable<
-  Extract<FolderInspection, { folder: unknown }>["mapping"]
->;
-type Ready = Extract<Mapping, { status: "ready" }>;
-type Problem = Ready["problems"][number];
-type Candidate = NonNullable<Problem["candidates"]>[number];
-type Row = Ready["freeRows"][number];
-type Suggestion = Omit<Proposal, "deps"> & {
-  failed?: boolean;
-  /** The answer no longer matches the rows it saw: shown, never chosen automatically. */
-  outdated?: string;
-  /** Why its row cannot be accepted: taken by another piece, or rows with the same data. */
-  rejectedKind?: "taken" | "repeated";
-  rejectedLines?: number[];
-};
-type Edit = FunctionArgs<
-  typeof api.qaVisual.campaignRegistration.applyCsvFix
->["edits"][number];
-type Choice = {
-  csvLine?: number;
-  order?: string;
-  mode?: "csv" | "same";
-  /** «Son lo mismo» for every piece of the campaign or only for this piece. */
-  scope?: "campaign" | "piece";
-};
-type PieceState = "pending" | "chosen" | "approve" | "exclude";
-/** «Hallazgos» first, then the table, then the changes to apply; and the side lists. */
-type Screen =
-  | "summary"
-  | "table"
-  | "changes"
-  | "orphans"
-  | "equivalences"
-  | "exclusions";
-/**
- * The problems of a piece, as «Hallazgos» and the filters of the table count them. `kindOf`
- * is what is known about the piece now; `kindsOf`, every problem it has: a piece without a
- * row is `nomatch` and, besides, `rename`, `repeated`, `taken` or `norow`, and `matrix` when
- * the row it takes will differ from the matrix. Each finding counts all its pieces.
- */
-type Kind =
-  | "rename"
-  | "repeated"
-  | "taken"
-  | "norow"
-  | "nomatch"
-  | "matrix"
-  | "ambiguous";
-type Filter = Kind | "all";
+import {
+  choiceEdits,
+  columnName,
+  downloadCsvFile as download,
+  nextSteps,
+  rowData,
+  rowSize,
+  shortDate,
+  stem,
+  valueOf,
+  type Candidate,
+  type Choice,
+  type Edit,
+  type Filter,
+  type Kind,
+  type Mapping,
+  type PieceState,
+  type Problem,
+  type Ready,
+  type Row,
+  type Screen,
+  type Suggestion,
+} from "@/app/lib/qa-visual/mapping-panel-helpers";
+import { MappingSummary, Name } from "./MappingSummary";
+import { MappingListDetail } from "./MappingListDetail";
+import { MappingChangesView } from "./MappingChangesView";
 
-/** Names of the identity columns for people. */
-const columnName: Record<string, string> = {
-  ID_PIEZA: "ID_PIEZA",
-  CAMPAÑA: "Campaña",
-  FASE: "Fase",
-  CANAL: "Canal",
-  MEDIO_PLATAFORMA: "Plataforma",
-  FORMATO_TIPO: "Formato",
-};
-/** «FECHAS_HOY.ai» → «HOY»: the date slot as the team says it. */
-const shortDate = (slot: string) =>
-  slot.replace(/^FECHAS?_/i, "").replace(/\.ai$/i, "");
-
-const stem = (name: string) => name.replace(/\.[^.]+$/, "");
-/** Row and order values arrive as a list: Convex field names cannot be «CAMPAÑA». */
-const valueOf = (
-  values: { column: string; value: string }[] | undefined,
-  column: string,
-) => values?.find((item) => item.column === column)?.value ?? "";
-
-const rowSize = (row: Row) => {
-  const width = Number(valueOf(row.values, "ANCHO_PX"));
-  const height = Number(valueOf(row.values, "ALTO_PX"));
-  return width && height ? { width, height } : undefined;
-};
-
-/**
- * A file name or an ID that wraps between its words. Words that are not in `other` are
- * highlighted, so two long names can be compared at a glance.
- */
-function Name({
-  text,
-  other,
-  prefix = "",
-}: {
-  text: string;
-  other?: Set<string>;
-  prefix?: string;
-}) {
-  const shown =
-    prefix && text.startsWith(prefix) ? text.slice(prefix.length) : text;
-  const parts = shown.split(/([^\p{L}\p{N}]+)/u);
-  return (
-    <>
-      {prefix && text.startsWith(prefix) && (
-        <span className="qc-name-prefix">
-          {prefix.split("_").map((part, i, all) => (
-            <Fragment key={i}>
-              {part}
-              {i < all.length - 1 && (
-                <>
-                  _<wbr />
-                </>
-              )}
-            </Fragment>
-          ))}
-        </span>
-      )}
-      {parts.map((part, i) =>
-        i % 2 ? (
-          <Fragment key={i}>
-            {part}
-            <wbr />
-          </Fragment>
-        ) : part && other && !other.has(fold(part)) ? (
-          <mark key={i} className="qc-diff-word">
-            {part}
-          </mark>
-        ) : (
-          <Fragment key={i}>{part}</Fragment>
-        ),
-      )}
-    </>
-  );
-}
-
-function download(name: string, content: string) {
-  const withBom = content.startsWith("\uFEFF") ? content : `\uFEFF${content}`;
-  const url = URL.createObjectURL(
-    new Blob([withBom], { type: "text/csv;charset=utf-8" }),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-/**
- * What the verification says is left for after applying, one message per state: «Después de
- * este cambio «X» todavía queda sin pedido en la matriz» for 66 pieces is one message with the
- * list of the pieces, not 66.
- */
-function nextSteps(messages: string[]) {
-  const groups = new Map<string, string[]>();
-  const other: string[] = [];
-  for (const message of messages) {
-    const match = /^Después de este cambio «(.+)» todavía queda (.+)\.$/.exec(
-      message,
-    );
-    if (!match) other.push(message);
-    else groups.set(match[2], [...(groups.get(match[2]) ?? []), match[1]]);
-  }
-  return [
-    ...[...groups].map(([state, pieces]) =>
-      pieces.length === 1
-        ? {
-            key: state,
-            text: `Después de este cambio «${pieces[0]}» todavía queda ${state}.`,
-            items: [],
-          }
-        : {
-            key: state,
-            text: `Después de estos cambios ${pieces.length} piezas todavía quedan ${state}.`,
-            items: pieces,
-          },
-    ),
-    ...other.map((text) => ({ key: text, text, items: [] as string[] })),
-  ];
-}
-
-/** Same data in every column shown: two rows that nothing tells apart. */
-const rowData = (row: Row) =>
-  JSON.stringify(row.values.map((v) => [v.column, v.value]));
-
-/** Changes of the CSV that the choices of the panel produce. */
-function choiceEdits(
-  problems: Problem[],
-  choices: Record<string, Choice>,
-  rows: Ready["freeRows"],
-  suggestions: Map<string, Suggestion>,
-  excluding: Set<string> = new Set(),
-): Edit[] {
-  const lineOwner = new Map(
-    Object.entries(choices).flatMap(([piece, c]) =>
-      !excluding.has(piece) && c.csvLine !== undefined
-        ? [[c.csvLine, piece] as const]
-        : [],
-    ),
-  );
-  return problems.flatMap((problem): Edit[] => {
-    if (excluding.has(problem.piece)) return [];
-    const choice = choices[problem.piece];
-    const suggestion = suggestions.get(problem.piece);
-    if (!choice) return [];
-    if (problem.status === "csv_duplicate") {
-      // The chosen row keeps the ID; the other rows lose it, unless another piece takes them.
-      if (choice.csvLine === undefined) return [];
-      return (problem.csvLines ?? []).flatMap((line): Edit[] => {
-        const row = rows.find((r) => r.csvLine === line);
-        if (line === choice.csvLine || !row || lineOwner.has(line)) return [];
-        return [
-          {
-            csvLine: line,
-            column: "ID_PIEZA",
-            from: row.id,
-            to: "",
-            piece: problem.piece,
-            reason: `El ID está repetido: queda solo en la línea ${choice.csvLine}, la fila elegida para la pieza.`,
-            origin: "manual",
-          },
-        ];
-      });
-    }
-    if (choice.csvLine !== undefined) {
-      const row = rows.find((r) => r.csvLine === choice.csvLine);
-      if (!row) return [];
-      const proposed =
-        suggestion?.csvLine === row.csvLine && suggestion.hasEdits;
-      const fromAi = proposed && suggestion.source === "ai";
-      return [
-        {
-          csvLine: row.csvLine,
-          column: "ID_PIEZA",
-          from: row.id,
-          to: stem(problem.piece),
-          piece: problem.piece,
-          reason: proposed
-            ? suggestion.explanation
-            : "Fila elegida a mano en el panel.",
-          origin: fromAi ? "ai" : "manual",
-        },
-      ];
-    }
-    if (choice.order && choice.mode === "csv") {
-      const order = problem.candidates?.find((c) => c.row === choice.order);
-      const csvLine = problem.csvLines?.[0];
-      if (!order || !csvLine) return [];
-      const fromAi = suggestion?.order === order.row && suggestion.hasEdits;
-      return order.differences.map((d) => ({
-        csvLine,
-        column: d.column,
-        from: d.csvValue,
-        to: d.matrixValue,
-        piece: problem.piece,
-        reason: fromAi
-          ? suggestion.explanation
-          : `Se copia el valor del pedido de la fila ${order.row} de la matriz.`,
-        origin: fromAi ? ("ai" as const) : ("manual" as const),
-        order: order.row,
-      }));
-    }
-    return [];
-  });
-}
-
-/** One line in «Fuentes»: how many pieces are linked; the details are in «Piezas». */
-export function MappingSummary({
-  mapping,
-  canContinue,
-  onOpen,
-}: {
-  mapping: Mapping;
-  canContinue: boolean;
-  onOpen: () => void;
-}) {
-  const complete = mapping.status === "ready" && mapping.unmapped === 0;
-  return (
-    <div className="qc-mapping-summary-card">
-      <span
-        className={`qc-check-icon ${mapping.status === "error" ? "missing" : complete ? "ok" : "choose"}`}
-      >
-        {complete ? (
-          <Check size={14} aria-hidden />
-        ) : (
-          <AlertCircle size={14} aria-hidden />
-        )}
-      </span>
-      <div>
-        <strong>
-          Mapeo de piezas
-          {mapping.status === "ready"
-            ? ` · ${mapping.linked} de ${mapping.total} vinculadas`
-            : ""}
-        </strong>
-        <p>
-          {mapping.status === "error"
-            ? mapping.error
-            : complete
-              ? "Cada pieza tiene su fila en el CSV y su pedido en la matriz."
-              : `${mapping.unmapped} ${mapping.unmapped === 1 ? "pieza para revisar" : "piezas para revisar"} en el paso siguiente.`}
-        </p>
-      </div>
-      {canContinue && mapping.status === "ready" && (
-        <button
-          type="button"
-          className="qc-button secondary small"
-          onClick={onOpen}
-        >
-          {complete ? "Ver piezas" : "Revisar piezas"}
-          <ArrowRight size={14} aria-hidden />
-        </button>
-      )}
-    </div>
-  );
-}
+export { MappingSummary };
 
 /**
  * «Mapeo de piezas» (§5.5). Code compares the pieces, the CSV and the matrix and shows every
@@ -2031,301 +1753,59 @@ export function MappingPanel({
 
   function changesDetail() {
     return (
-      <article className="qc-detail">
-        <header className="qc-detail-head">
-          <h3 className="qc-detail-title">
-            {edits.length} {edits.length === 1 ? "cambio" : "cambios"} en «
-            {ready!.csv.name}»
-          </h3>
-          <p className="qc-detail-why">
-            Solo cambian estas celdas del CSV interno. La matriz del cliente no
-            se modifica.
-          </p>
-        </header>
-        {edits.length > 0 ? (
-          <ol className="qc-changes">
-            {edits.map((edit) => (
-              <li key={`${edit.csvLine}:${edit.column}`}>
-                <div className="qc-change-head">
-                  <b>Línea {edit.csvLine}</b>
-                  <span>{columnName[edit.column] ?? edit.column}</span>
-                  <em
-                    className={`qc-tag ${edit.origin === "ai" ? "ai" : ""}`}
-                    title={
-                      edit.reason !== "Fila elegida a mano en el panel."
-                        ? edit.reason
-                        : undefined
-                    }
-                  >
-                    {edit.origin === "ai"
-                      ? "Propuesta de la IA"
-                      : edit.reason === "Fila elegida a mano en el panel." ||
-                          !edit.piece ||
-                          proposer(edit.piece) !== "code"
-                        ? "Elegido a mano"
-                        : "Encontrada por nombre"}
-                  </em>
-                  <button
-                    type="button"
-                    className="qc-link-button"
-                    onClick={() => showTable("all", edit.piece)}
-                  >
-                    Ver pieza
-                  </button>
-                </div>
-                <ValueChange
-                  before={edit.from}
-                  after={edit.to}
-                  mono={edit.column === "ID_PIEZA"}
-                />
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="qc-mapping-note">Todavía no elegiste ningún cambio.</p>
-        )}
-        {checked?.key === editsKey && checked.errors?.length ? (
-          <div className="qc-callout danger" role="alert">
-            <AlertCircle size={16} aria-hidden />
-            <div>
-              <strong>Los cambios no pasaron la verificación</strong>
-              <ul className="qc-plain-list">
-                {checked.errors.map((e) => (
-                  <li key={e}>{e}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        ) : null}
-        {verified && (
-          <div className="qc-verify">
-            <div className="qc-callout success">
-              <ShieldCheck size={16} aria-hidden />
-              <p>
-                Verificado: solo cambian estas celdas, cada pieza queda con su
-                propia fila del CSV, los pedidos elegidos son los que quedan
-                vinculados y ninguna pieza vinculada pierde su vínculo.
-              </p>
-            </div>
-            {verified.warnings?.map((w) => (
-              <div key={w} className="qc-callout warning">
-                <AlertCircle size={16} aria-hidden />
-                <p>Revisá antes de autorizar: {w}</p>
-              </div>
-            ))}
-            {nextSteps(verified.next ?? []).map(({ key, text, items }) => (
-              <div key={key} className="qc-callout info">
-                <ArrowRight size={16} aria-hidden />
-                <div>
-                  <p>{text} Lo vas a poder resolver después de aplicar.</p>
-                  {items.length > 0 && (
-                    <details className="qc-callout-list">
-                      <summary>Ver las piezas</summary>
-                      <ul>
-                        {items.map((item) => (
-                          <li key={item}>
-                            <code>{item}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                </div>
-              </div>
-            ))}
-            {!ready!.csv.canEdit && (
-              <p className="qc-mapping-note">
-                La cuenta de servicio no tiene permiso de <b>Editor</b> sobre «
-                {ready!.csv.name}». Si Drive rechaza el cambio, vas a poder
-                descargar el CSV corregido y reemplazarlo a mano.
-              </p>
-            )}
-            <label className="qc-authorize">
-              <input
-                type="checkbox"
-                checked={authorized}
-                disabled={locked}
-                onChange={(event) => setAuthorized(event.target.checked)}
-              />
-              <span>
-                Autorizo reemplazar el contenido de «{ready!.csv.name}» en Drive
-                con estos {edits.length} cambios. Drive guarda la versión
-                anterior.
-              </span>
-            </label>
-          </div>
-        )}
-        {edits.length > 0 && (
-          <div className="qc-detail-actions">
-            {!verified ? (
-              <button
-                type="button"
-                className="qc-button primary small"
-                disabled={locked}
-                onClick={() => void verifyEdits()}
-              >
-                {pending === "check" ? (
-                  <LoaderCircle size={14} className="qc-spin" aria-hidden />
-                ) : (
-                  <ShieldCheck size={14} aria-hidden />
-                )}
-                {pending === "check" ? "Verificando…" : "Verificar cambios"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="qc-button primary small"
-                disabled={locked || !authorized}
-                onClick={() => void authorize()}
-              >
-                {pending === "apply" ? (
-                  <LoaderCircle size={14} className="qc-spin" aria-hidden />
-                ) : (
-                  <Check size={14} aria-hidden />
-                )}
-                {pending === "apply"
-                  ? "Aplicando…"
-                  : `Aplicar ${edits.length} ${edits.length === 1 ? "cambio" : "cambios"}`}
-              </button>
-            )}
-            <button
-              type="button"
-              className="qc-button ghost small"
-              disabled={locked}
-              onClick={() => {
-                dismissChoices();
-                setChecked(undefined);
-                setAuthorized(false);
-                setScreen("table");
-              }}
-            >
-              Descartar cambios
-            </button>
-          </div>
-        )}
-        {fixed && (
-          <div className="qc-detail-actions">
-            <button
-              type="button"
-              className="qc-button secondary small"
-              onClick={() => download(fixed.name, fixed.content)}
-            >
-              <Download size={14} aria-hidden />
-              Descargar CSV corregido
-            </button>
-          </div>
-        )}
-      </article>
+      <MappingChangesView
+        csvName={ready!.csv.name}
+        csvCanEdit={ready!.csv.canEdit}
+        edits={edits}
+        editsKey={editsKey}
+        checked={checked}
+        verified={verified}
+        authorized={authorized}
+        locked={locked}
+        pending={pending}
+        fixed={fixed}
+        proposer={proposer}
+        onViewPiece={(piece) => showTable("all", piece)}
+        onToggleAuthorized={setAuthorized}
+        onVerify={() => void verifyEdits()}
+        onAuthorize={() => void authorize()}
+        onDismiss={() => {
+          dismissChoices();
+          setChecked(undefined);
+          setAuthorized(false);
+          setScreen("table");
+        }}
+      />
     );
   }
 
   function listDetail(kind: "orphans" | "equivalences" | "exclusions") {
-    if (kind === "orphans")
-      return (
-        <article className="qc-detail">
-          <header className="qc-detail-head">
-            <h3 className="qc-detail-title">
-              {ready!.orphanRows.length}{" "}
-              {ready!.orphanRows.length === 1
-                ? "fila del CSV no corresponde"
-                : "filas del CSV no corresponden"}{" "}
-              a ninguna pieza
-            </h3>
-            <p className="qc-detail-why">
-              Puede faltar una pieza en la carpeta o sobrar una fila en el CSV.
-              Es solo un aviso: no bloquea el análisis. Estas filas se pueden
-              elegir para las piezas sin fila.
-            </p>
-          </header>
-          <ul className="qc-rows">
-            {ready!.orphanRows.map((row) => (
-              <li key={row.csvLine}>
-                <b>Línea {row.csvLine}</b>
-                <code>
-                  <Name text={row.id} />
-                </code>
-              </li>
-            ))}
-          </ul>
-        </article>
-      );
-    if (kind === "equivalences")
-      return (
-        <article className="qc-detail">
-          <header className="qc-detail-head">
-            <h3 className="qc-detail-title">Equivalencias aprobadas</h3>
-            <p className="qc-detail-why">
-              Valores del CSV que dicen lo mismo que la matriz. El CSV no se
-              modificó.
-            </p>
-          </header>
-          <ul className="qc-rows">
-            {(equivalences?.items ?? []).map((row) => (
-              <li key={row.id}>
-                <b>{row.column}</b>
-                <span>
-                  «{row.csvValue}» = «{row.matrixValue}»
-                </span>
-                <small>
-                  {row.scope === "piece" && row.piece
-                    ? `Solo para ${stem(row.piece)}`
-                    : "Para toda esta campaña"}
-                </small>
-                <button
-                  type="button"
-                  className="qc-link-button"
-                  disabled={locked}
-                  onClick={() =>
-                    void run("approve", async () => {
-                      await revoke({ campaignId, equivalenceId: row.id });
-                      setNotice(
-                        `Se quitó la equivalencia.${draft ? "" : " La campaña se está actualizando."}`,
-                      );
-                      onChanged();
-                    })
-                  }
-                >
-                  <Undo2 size={12} aria-hidden />
-                  Quitar
-                </button>
-              </li>
-            ))}
-          </ul>
-        </article>
-      );
     return (
-      <article className="qc-detail">
-        <header className="qc-detail-head">
-          <h3 className="qc-detail-title">Piezas excluidas del análisis</h3>
-        </header>
-        <ul className="qc-rows">
-          {(exclusions ?? []).map((row) => (
-            <li key={row.id}>
-              <code>
-                <Name text={row.name} />
-              </code>
-              <small>{row.note}</small>
-              <button
-                type="button"
-                className="qc-link-button"
-                disabled={locked}
-                onClick={() =>
-                  void run("exclude", async () => {
-                    await include({ overrideId: row.id });
-                    setNotice(
-                      `«${row.name}» vuelve a analizarse.${draft ? "" : " La campaña se está actualizando."}`,
-                    );
-                    onChanged();
-                  })
-                }
-              >
-                <Undo2 size={12} aria-hidden />
-                Volver a incluir
-              </button>
-            </li>
-          ))}
-        </ul>
-      </article>
+      <MappingListDetail
+        kind={kind}
+        orphanRows={ready!.orphanRows}
+        equivalences={equivalences?.items ?? []}
+        exclusions={exclusions ?? []}
+        locked={locked}
+        onRevokeEquivalence={(equivalenceId) =>
+          void run("approve", async () => {
+            await revoke({ campaignId, equivalenceId });
+            setNotice(
+              `Se quitó la equivalencia.${draft ? "" : " La campaña se está actualizando."}`,
+            );
+            onChanged();
+          })
+        }
+        onIncludeExclusion={(row) =>
+          void run("exclude", async () => {
+            await include({ overrideId: row.id });
+            setNotice(
+              `«${row.name}» vuelve a analizarse.${draft ? "" : " La campaña se está actualizando."}`,
+            );
+            onChanged();
+          })
+        }
+      />
     );
   }
 

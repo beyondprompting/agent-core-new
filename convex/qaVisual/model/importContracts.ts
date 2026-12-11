@@ -1,18 +1,9 @@
 import { v } from "convex/values";
 import { input, pieceFile, rule } from "../validators";
 
-export const importId = v.union(
-  v.id("qaVisualImports"),
-  v.id("qaVisualCampaignSnapshots"),
-);
-export const importPieceId = v.union(
-  v.id("qaVisualImportPieces"),
-  v.id("qaVisualCampaignPieces"),
-);
-export const sourceFileId = v.union(
-  v.id("qaVisualSourceFiles"),
-  v.id("qaVisualSourceDocuments"),
-);
+export const importId = v.id("qaVisualImports");
+export const importPieceId = v.id("qaVisualImportPieces");
+export const sourceFileId = v.id("qaVisualSourceFiles");
 export const importTrigger = v.union(
   v.literal("register"),
   v.literal("manual"),

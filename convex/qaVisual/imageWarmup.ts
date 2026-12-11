@@ -101,22 +101,12 @@ export const enqueuePage = internalMutation({
   handler: async (ctx, { snapshotId, offset }): Promise<void> => {
     const current = await currentSnapshot(ctx, snapshotId);
     if (!current) return;
-    const nextId = ctx.db.normalizeId("qaVisualImports", snapshotId);
-    const rows = nextId
-      ? await ctx.db
-          .query("qaVisualImportPieces")
-          .withIndex("by_import_visible", (q) =>
-            q.eq("importId", nextId).eq("disposition", "active").gte("order", offset),
-          )
-          .take(PAGE + 1)
-      : await ctx.db
-          .query("qaVisualCampaignPieces")
-          .withIndex("by_snapshot", (q) =>
-            q
-              .eq("snapshotId", snapshotId as Id<"qaVisualCampaignSnapshots">)
-              .gte("order", offset),
-          )
-          .take(PAGE + 1);
+    const rows = await ctx.db
+      .query("qaVisualImportPieces")
+      .withIndex("by_import_visible", (q) =>
+        q.eq("importId", snapshotId).eq("disposition", "active").gte("order", offset),
+      )
+      .take(PAGE + 1);
     for (const { file } of rows.slice(0, PAGE))
       await enqueueImage(ctx, {
         campaign: current.campaign.reviewKey,

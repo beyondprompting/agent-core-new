@@ -8,7 +8,7 @@ import { buildAnalysisFeed } from "@/app/lib/qa-visual/analysis-feed";
 
 export type AnalysisContext = {
   campaignId: Id<"qaVisualCampaigns">;
-  snapshotId: Id<"qaVisualCampaignSnapshots"> | Id<"qaVisualImports">;
+  snapshotId: Id<"qaVisualImports">;
   inputs: { name: string; contextKey: string }[];
 };
 

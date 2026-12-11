@@ -10,7 +10,7 @@ import { structuredRequirements } from "./model/contracts";
 export async function publishPiece(
   ctx: MutationCtx,
   campaign: Doc<"qaVisualCampaigns">,
-  importPieceId: Id<"qaVisualCampaignPieces">,
+  importPieceId: Id<"qaVisualImportPieces">,
   presentDriveIds: ReadonlySet<string>,
 ) {
   const item = (await ctx.db.get(importPieceId))!;

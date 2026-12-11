@@ -35,6 +35,8 @@ import {
   type SourceSelection,
 } from "./FolderChecklist";
 import { MappingPanel, MappingSummary } from "./MappingPanel";
+import { CampaignLinkStep } from "./CampaignLinkStep";
+import { CampaignConflictCard } from "./CampaignConflictCard";
 import { ClientPicker, chosenClient, type ClientChoice } from "./ClientPicker";
 
 type Step = "link" | "sources" | "pieces";
@@ -560,89 +562,27 @@ export function CampaignForm({
         >
         <div className={`qc-dialog-body${step === "pieces" ? " fill" : ""}`}>
           {step === "link" && (
-            <div className="qc-link-step">
-              <div>
-                <div className="qc-client-step">
-                  <ClientPicker
-                    options={clientOptions}
-                    value={clientChoice}
-                    onChange={(next) => {
-                      setClientChoice(next);
-                      setError("");
-                    }}
-                    disabled={Boolean(pending)}
-                  />
-                </div>
-                <label className="qc-label" htmlFor="qa-drive-folder">
-                  Enlace de la carpeta de Drive
-                </label>
-                <div className="qc-url-field">
-                  <Link2 size={14} aria-hidden />
-                  <input
-                    ref={inputRef}
-                    id="qa-drive-folder"
-                    type="url"
-                    required
-                    maxLength={2048}
-                    value={url}
-                    readOnly={Boolean(campaign) || Boolean(pending)}
-                    onChange={(event) => {
-                      setUrl(event.target.value);
-                      setDraftId(undefined);
-                      setInspection(null);
-                      setSelection({});
-                      setVerified("");
-                      setError("");
-                    }}
-                    placeholder="https://drive.google.com/drive/folders/…"
-                  />
-                </div>
-                {serviceAccount}
-              </div>
-              <aside
-                className="qc-guide"
-                aria-label="Qué tiene que tener la carpeta"
-              >
-                <h3>Qué tiene que tener la carpeta</h3>
-                <ol>
-                  <li>
-                    <span className="qc-guide-icon">
-                      <FileSpreadsheet size={15} aria-hidden />
-                    </span>
-                    <div>
-                      <b>RECURSOS</b>
-                      <span>La matriz del cliente en .xlsx.</span>
-                    </div>
-                  </li>
-                  <li>
-                    <span className="qc-guide-icon">
-                      <FileText size={15} aria-hidden />
-                    </span>
-                    <div>
-                      <b>EDITABLES</b>
-                      <span>El CSV de producción, con cualquier nombre.</span>
-                    </div>
-                  </li>
-                  <li>
-                    <span className="qc-guide-icon">
-                      <Images size={15} aria-hidden />
-                    </span>
-                    <div>
-                      <b>DESPLIEGUE o VISUALES</b>
-                      <span>
-                        Las piezas en PNG o JPEG (también recorre subcarpetas
-                        como OFFLINE y ONLINE).
-                      </span>
-                    </div>
-                  </li>
-                </ol>
-                <p>
-                  Si las carpetas tienen otros nombres, en el paso siguiente
-                  podés elegir cada una. Nada se modifica en Drive sin que lo
-                  pidas.
-                </p>
-              </aside>
-            </div>
+            <CampaignLinkStep
+              clientOptions={clientOptions}
+              clientChoice={clientChoice}
+              onClientChange={(next) => {
+                setClientChoice(next);
+                setError("");
+              }}
+              url={url}
+              inputRef={inputRef}
+              readOnly={Boolean(campaign) || Boolean(pending)}
+              disabled={Boolean(pending)}
+              onUrlChange={(nextUrl) => {
+                setUrl(nextUrl);
+                setDraftId(undefined);
+                setInspection(null);
+                setSelection({});
+                setVerified("");
+                setError("");
+              }}
+              serviceAccount={serviceAccount}
+            />
           )}
 
           {draft && !draft.hasClient && step !== "link" && (
@@ -801,68 +741,12 @@ export function CampaignForm({
             )}
 
           {conflict && (
-            <div className="qc-conflict-card" role="alert">
-              <div className="qc-conflict-head">
-                <AlertCircle size={16} aria-hidden />
-                <strong>
-                  {conflict.status === "trashed"
-                    ? `«${conflict.name}» ya existe en la papelera`
-                    : `«${conflict.name}» ya existe en Archivadas`}
-                </strong>
-              </div>
-              {conflict.status === "trashed" ? (
-                <>
-                  <p>
-                    Esta carpeta ya corresponde a una campaña en la papelera.
-                    Podés restaurarla para conservar sus análisis anteriores, o
-                    crear una campaña nueva — en ese caso, la que está en la
-                    papelera se <b>eliminará definitivamente</b> de inmediato
-                    (aunque no se hayan cumplido los 30 días) para no duplicar
-                    la campaña.
-                  </p>
-                  <div className="qc-conflict-actions">
-                    <button
-                      type="button"
-                      className="qc-button primary small"
-                      disabled={Boolean(pending)}
-                      onClick={() => void resolveConflictByRestoring()}
-                    >
-                      <RotateCcw size={14} aria-hidden />
-                      Restaurar de la papelera
-                    </button>
-                    <button
-                      type="button"
-                      className="qc-button secondary small danger"
-                      disabled={Boolean(pending)}
-                      onClick={() => void toPieces(true)}
-                    >
-                      <Trash2 size={14} aria-hidden />
-                      Eliminar la de papelera y crear nueva
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <p>
-                    Esta carpeta pertenece a una campaña archivada. Para crear
-                    una campaña nueva de cero, primero tenés que eliminar la
-                    archivada desde la pestaña <b>Archivadas</b>. También podés
-                    volver a activarla ahora.
-                  </p>
-                  <div className="qc-conflict-actions">
-                    <button
-                      type="button"
-                      className="qc-button primary small"
-                      disabled={Boolean(pending)}
-                      onClick={() => void resolveConflictByRestoring()}
-                    >
-                      <ArchiveRestore size={14} aria-hidden />
-                      Volver a activar campaña
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+            <CampaignConflictCard
+              conflict={conflict}
+              disabled={Boolean(pending)}
+              onRestore={() => void resolveConflictByRestoring()}
+              onReplaceTrashed={() => void toPieces(true)}
+            />
           )}
 
           {error && (

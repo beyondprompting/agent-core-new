@@ -1,56 +1,67 @@
-import { createHash } from "node:crypto";
-import type {
-  QaFile,
-  QaInventory,
-  QaPieceFile,
-} from "../../app/lib/qa-visual/source";
-import { productionByPiece } from "./model/productionCsv";
-import { pieceKey } from "./model/normalize";
+import type { QaInventory } from "../../app/lib/qa-visual/source";
 import type { LinkOverride } from "./model/contracts";
-import {
-  mappingReport,
-  type MappingImage,
-  type MappingReport,
-} from "./model/mapping";
-import { parseClientMatrix } from "./clientMatrix.node";
+import { mappingReport, type MappingReport } from "./model/mapping";
 import {
   campaignFolders,
   DriveRequestError,
   resolveFolderShortcut,
-  csvLimit,
-  downloadDriveFile,
   folderMime,
   isCampaignFolder,
   isDriveFolder,
   getDriveFile,
   listDriveFolder,
-  matrixLimit,
-  imageLimit,
   type CampaignFolder,
   type DriveFile,
 } from "./driveClient";
+import {
+  contentHash,
+  decodeCsv,
+  deploymentPieces,
+  DriveFolderError,
+  driveSources,
+  encodeCsv,
+  imageMime,
+  loadDriveCsv,
+  loadDriveMatrix,
+  parseDriveCsv,
+  pieceImages,
+  toQaFile,
+  type CsvEncoding,
+  type ParsedMatrix,
+  type SourceCache,
+} from "./driveCsv.node";
+import {
+  byName,
+  collectDeploymentTree,
+  folderLister,
+  inBatches,
+  openFolder,
+  type DeploymentSummary,
+  type DuplicateConflict,
+  type DuplicateIdentical,
+} from "./driveDeploymentTree.node";
 
-export function toQaFile(file: DriveFile): QaFile {
-  return {
-    name: file.name,
-    bytes: Number(file.size ?? 0),
-    updatedAt: Date.parse(file.modifiedTime ?? "") || 0,
-  };
-}
-
-export function imageMime(file: DriveFile) {
-  if (
-    ["image/png", "image/jpeg"].includes(file.mimeType) &&
-    /\.png$/i.test(file.name)
-  )
-    return "image/png";
-  if (
-    ["image/png", "image/jpeg"].includes(file.mimeType) &&
-    /\.jpe?g$/i.test(file.name)
-  )
-    return "image/jpeg";
-  return null;
-}
+export {
+  collectDeploymentTree,
+  contentHash,
+  decodeCsv,
+  deploymentPieces,
+  DriveFolderError,
+  driveSources,
+  encodeCsv,
+  imageMime,
+  loadDriveCsv,
+  loadDriveMatrix,
+  parseDriveCsv,
+  pieceImages,
+  toQaFile,
+  type CsvEncoding,
+  type DeploymentSummary,
+  type DuplicateConflict,
+  type DuplicateIdentical,
+  type ParsedMatrix,
+  type SourceCache,
+};
 
 async function readCampaignRoot(id: string) {
   const root = await resolveFolderShortcut(await getDriveFile(id));
@@ -71,40 +82,6 @@ async function readCampaignRoot(id: string) {
       403,
     );
   return { root, children: await listDriveFolder(root.id) };
-}
-
-/** The matrix as it is read for the mapping (without its bytes). */
-export type ParsedMatrix = Omit<
-  Awaited<ReturnType<typeof parseClientMatrix>>,
-  "bytes"
->;
-/**
- * Where the mapping reads the CSV and the matrix from. `driveSources` downloads them every
- * time; a campaign uses `campaignSources` (sourceCache.node.ts), which keeps each Drive
- * version in Convex and only downloads a version it has not seen.
- */
-export type SourceCache = {
-  csvBytes(file: DriveFile): Promise<Buffer>;
-  matrix(file: DriveFile): Promise<ParsedMatrix>;
-  /** The CSV QA Visual just wrote: its new version does not have to be downloaded. */
-  rememberCsv(file: DriveFile, bytes: Buffer): Promise<void>;
-};
-export const driveSources: SourceCache = {
-  csvBytes: (file) => downloadDriveFile(file, csvLimit),
-  matrix: async (file) => {
-    const { bytes: _, ...matrix } = await loadDriveMatrix(file);
-    return matrix;
-  },
-  rememberCsv: async () => {},
-};
-
-export class DriveFolderError extends Error {
-  constructor(
-    message: string,
-    readonly code?: "sources" | "csv_missing",
-  ) {
-    super(message);
-  }
 }
 
 export type SourceSelection = {
@@ -157,16 +134,6 @@ export type FolderCheck = {
   detail?: string;
   /** Folder used for this source, preselected in the folder picker. */
   folderId?: string;
-};
-export type DuplicateIdentical = { name: string; paths: string[] };
-export type DuplicateConflict = {
-  name: string;
-  files: { path: string; modifiedTime?: string; size?: number }[];
-};
-export type DeploymentSummary = {
-  subfolders: { path: string; count: number }[];
-  identicalDuplicates: DuplicateIdentical[];
-  conflictingDuplicates: DuplicateConflict[];
 };
 export type FolderOption = { id: string; name: string };
 export type FolderInspection =
@@ -222,45 +189,6 @@ type RoleFolder =
         | "chosen_gone";
       count?: number;
     };
-
-const byName = (a: DriveFile, b: DriveFile) =>
-  a.name.localeCompare(b.name, "es");
-
-/** Folder listings are shared when the same folder holds more than one source. */
-function folderLister() {
-  const full = new Map<string, Promise<DriveFile[]>>();
-  const folders = new Map<string, Promise<DriveFile[]>>();
-  return (id: string, foldersOnly = false) => {
-    const existing = full.get(id);
-    if (existing) return existing;
-    if (foldersOnly) {
-      let cached = folders.get(id);
-      if (!cached) {
-        cached = listDriveFolder(id, true).then((list) => list.sort(byName));
-        folders.set(id, cached);
-      }
-      return cached;
-    }
-    const files = listDriveFolder(id).then((list) => list.sort(byName));
-    full.set(id, files);
-    return files;
-  };
-}
-
-async function openFolder(
-  file: DriveFile,
-): Promise<DriveFile | "unreadable" | "trashed"> {
-  let folder: DriveFile | null;
-  try {
-    folder = await resolveFolderShortcut(file);
-  } catch {
-    return "unreadable";
-  }
-  if (folder?.trashed) return "trashed";
-  if (folder?.mimeType !== folderMime || !folder.capabilities?.canListChildren)
-    return "unreadable";
-  return folder;
-}
 
 /**
  * Finds the folder of a source. A folder chosen by the user wins; it must be the shared folder,
@@ -390,17 +318,6 @@ function folderProblem(
   }
 }
 
-async function inBatches<T, R>(
-  items: T[],
-  size: number,
-  run: (item: T) => Promise<R>,
-) {
-  const results: R[] = [];
-  for (let i = 0; i < items.length; i += size)
-    results.push(...(await Promise.all(items.slice(i, i + size).map(run))));
-  return results;
-}
-
 async function folderOptions(
   root: DriveFile,
   children: DriveFile[],
@@ -450,142 +367,6 @@ async function folderOptions(
     }
   }
   return options.slice(0, 300);
-}
-
-const MAX_DEPLOYMENT_DEPTH = 5;
-const MAX_DEPLOYMENT_SUBFOLDERS = 120;
-
-/**
- * Recursively collects all PNG/JPEG pieces inside the deployment folder tree.
- * Identical copies (same filename key and identical MD5) are deduplicated cleanly;
- * same-name files with different content are flagged explicitly as conflicts.
- */
-export async function collectDeploymentTree(
-  folderId: string,
-  list: (id: string, foldersOnly?: boolean) => Promise<DriveFile[]> = folderLister(),
-): Promise<{
-  files: DriveFile[];
-  uniqueImages: DriveFile[];
-  ignored: { file: DriveFile; path: string }[];
-  summary: DeploymentSummary;
-}> {
-  const visited = new Set<string>([folderId]);
-  let folderCount = 0;
-  const collected: { file: DriveFile; path: string }[] = [];
-  const ignored: { file: DriveFile; path: string }[] = [];
-  const folderCounts = new Map<string, number>();
-
-  async function walk(id: string, prefix: string, depth: number) {
-    const items = await list(id);
-    const subfolders: { folder: DriveFile; path: string }[] = [];
-    for (const item of items) {
-      if (isDriveFolder(item)) {
-        if (depth < MAX_DEPLOYMENT_DEPTH && folderCount < MAX_DEPLOYMENT_SUBFOLDERS) {
-          folderCount++;
-          subfolders.push({
-            folder: item,
-            path: prefix ? `${prefix} / ${item.name}` : item.name,
-          });
-        }
-        continue;
-      }
-      if (item.version && imageMime(item)) {
-        collected.push({ file: item, path: prefix });
-        if (prefix) folderCounts.set(prefix, (folderCounts.get(prefix) ?? 0) + 1);
-      } else {
-        ignored.push({ file: item, path: prefix });
-      }
-    }
-    await inBatches(subfolders, 6, async ({ folder, path }) => {
-      const opened = await openFolder(folder);
-      if (typeof opened === "string" || visited.has(opened.id)) return;
-      visited.add(opened.id);
-      await walk(opened.id, path, depth + 1);
-    });
-  }
-
-  await walk(folderId, "", 0);
-
-  const byKey = new Map<string, { file: DriveFile; path: string }[]>();
-  for (const entry of collected) {
-    const key = pieceKey(entry.file.name);
-    const group = byKey.get(key);
-    if (group) group.push(entry);
-    else byKey.set(key, [entry]);
-  }
-
-  const files: DriveFile[] = [];
-  const uniqueImages: DriveFile[] = [];
-  const identicalDuplicates: DuplicateIdentical[] = [];
-  const conflictingDuplicates: DuplicateConflict[] = [];
-
-  for (const group of byKey.values()) {
-    if (group.length === 1) {
-      files.push(group[0].file);
-      uniqueImages.push(group[0].file);
-      continue;
-    }
-    const uniqueIds = new Set(group.map((g) => g.file.id));
-    const md5s = group.map((g) => g.file.md5Checksum);
-    const allSameContent =
-      uniqueIds.size === 1 ||
-      (md5s.every(Boolean) && new Set(md5s).size === 1);
-    if (allSameContent) {
-      const sorted = [...group].sort(
-        (a, b) =>
-          a.path.localeCompare(b.path, "es") ||
-          a.file.id.localeCompare(b.file.id),
-      );
-      files.push(sorted[0].file);
-      uniqueImages.push(sorted[0].file);
-      identicalDuplicates.push({
-        name: sorted[0].file.name,
-        paths: sorted.map((g) => g.path || "(carpeta principal)"),
-      });
-    } else {
-      const sorted = [...group].sort(
-        (a, b) =>
-          (Date.parse(b.file.modifiedTime ?? "") || 0) -
-            (Date.parse(a.file.modifiedTime ?? "") || 0) ||
-          a.path.localeCompare(b.path, "es") ||
-          a.file.id.localeCompare(b.file.id),
-      );
-      uniqueImages.push(sorted[0].file);
-      const seenIds = new Set<string>();
-      for (const entry of sorted) {
-        if (seenIds.has(entry.file.id)) continue;
-        seenIds.add(entry.file.id);
-        files.push(entry.file);
-      }
-      conflictingDuplicates.push({
-        name: sorted[0].file.name,
-        files: sorted.map((g) => ({
-          path: g.path || "(carpeta principal)",
-          ...(g.file.modifiedTime ? { modifiedTime: g.file.modifiedTime } : {}),
-          ...(Number(g.file.size) > 0 ? { size: Number(g.file.size) } : {}),
-        })),
-      });
-    }
-  }
-
-  const subfolders = [...folderCounts.entries()]
-    .sort(([a], [b]) => a.localeCompare(b, "es"))
-    .map(([path, count]) => ({ path, count }));
-
-  return {
-    files,
-    uniqueImages,
-    ignored,
-    summary: {
-      subfolders,
-      identicalDuplicates: identicalDuplicates.sort((a, b) =>
-        a.name.localeCompare(b.name, "es"),
-      ),
-      conflictingDuplicates: conflictingDuplicates.sort((a, b) =>
-        a.name.localeCompare(b.name, "es"),
-      ),
-    },
-  };
 }
 
 export async function readFolderState(url: string, selection: SourceSelection) {
@@ -1007,74 +788,6 @@ export async function listDriveCampaign(
   };
 }
 
-/** Mapping check and CSV repair (§5.5): reading side. */
-export type CsvEncoding = "utf-8" | "windows-1252";
-
-export function decodeCsv(bytes: Buffer): {
-  text: string;
-  encoding: CsvEncoding;
-} {
-  try {
-    // ignoreBOM keeps the BOM in the text, so writing it back keeps the same bytes.
-    return {
-      text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-        bytes,
-      ),
-      encoding: "utf-8",
-    };
-  } catch {
-    return {
-      text: new TextDecoder("windows-1252").decode(bytes),
-      encoding: "windows-1252",
-    };
-  }
-}
-
-let cp1252: Map<string, number> | undefined;
-export function encodeCsv(text: string, encoding: CsvEncoding) {
-  if (encoding === "utf-8") return Buffer.from(text, "utf8");
-  if (!cp1252) {
-    const decoder = new TextDecoder("windows-1252");
-    cp1252 = new Map(
-      Array.from({ length: 256 }, (_, byte) => [
-        decoder.decode(Uint8Array.of(byte)),
-        byte,
-      ]),
-    );
-  }
-  const bytes = Buffer.alloc(text.length);
-  for (let i = 0; i < text.length; i++) {
-    const byte = cp1252.get(text[i]);
-    if (byte === undefined)
-      throw new Error(
-        `El CSV usa Windows-1252 y «${text[i]}» no se puede escribir en esa codificación.`,
-      );
-    bytes[i] = byte;
-  }
-  return bytes;
-}
-
-/**
- * Unique images in DESPLIEGUE for the mapping panel: Drive allows two files with the same
- * name, which would otherwise emit duplicate edits for the same CSV cell.
- */
-export const pieceImages = (files: DriveFile[]): MappingImage[] => {
-  const seen = new Set<string>();
-  const unique: MappingImage[] = [];
-  for (const file of files) {
-    if (!file.version || !imageMime(file)) continue;
-    const key = pieceKey(file.name);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push({
-      name: file.name,
-      width: file.imageMediaMetadata?.width,
-      height: file.imageMediaMetadata?.height,
-    });
-  }
-  return unique;
-};
-
 type FolderState = Exclude<
   Awaited<ReturnType<typeof readFolderState>>,
   { error: string }
@@ -1097,14 +810,6 @@ export async function readMappingSources(
     images: pieceImages(state.deployment),
   };
 }
-
-/**
- * Hash of the content of the CSV. The panel sends back the one it showed and a change is
- * refused if the content changed; the Drive version is not used because Drive also changes
- * it for permissions, a rename or a move.
- */
-export const contentHash = (bytes: Buffer) =>
-  createHash("sha256").update(bytes).digest("hex");
 
 export type FolderMapping =
   | ({ status: "ready" } & MappingReport & {
@@ -1156,65 +861,4 @@ export async function folderMapping(
           : "No se pudo leer el CSV o la matriz para revisar el mapeo.",
     };
   }
-}
-
-export async function loadDriveCsv(csv: DriveFile) {
-  const bytes = await downloadDriveFile(csv, csvLimit);
-  return parseDriveCsv(bytes);
-}
-
-export function parseDriveCsv(bytes: Buffer) {
-  let text: string, encodingNotice: string | undefined;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    text = new TextDecoder("windows-1252").decode(bytes);
-    encodingNotice =
-      "El CSV usa Windows-1252; se convirtió a UTF-8 para interpretar sus datos.";
-  }
-  return { bytes, production: productionByPiece(text), encodingNotice };
-}
-
-export async function loadDriveMatrix(matrix: DriveFile) {
-  return parseClientMatrix(
-    matrix.name,
-    await downloadDriveFile(matrix, matrixLimit),
-  );
-}
-
-export async function deploymentPieces(files: DriveFile[]) {
-  const pieces: QaPieceFile[] = [];
-  // Same-name files are kept (§6.1): the oldest keeps the base identity.
-  const images = files
-    .filter((file) => file.version && imageMime(file))
-    .sort(
-      (a, b) =>
-        a.name.localeCompare(b.name, "es") ||
-        (Date.parse(a.createdTime ?? "") || 0) -
-          (Date.parse(b.createdTime ?? "") || 0) ||
-        a.id.localeCompare(b.id),
-    );
-  if (images.length > 1000)
-    throw new DriveFolderError("La campaña supera el límite de 1000 piezas.");
-  for (const file of images) {
-    if (!file.version) continue;
-    const contentHash =
-      file.md5Checksum ??
-      (Number(file.size) > imageLimit
-        ? `oversized:${file.id}:${file.version}`
-        : undefined) ??
-      createHash("sha256")
-        .update(await downloadDriveFile(file, imageLimit))
-        .digest("hex");
-    pieces.push({
-      ...toQaFile(file),
-      createdAt: Date.parse(file.createdTime ?? "") || 0,
-      mimeType: file.mimeType,
-      driveId: file.id,
-      driveVersion: file.version,
-      contentHash,
-    });
-  }
-
-  return pieces;
 }

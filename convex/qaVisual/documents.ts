@@ -1,55 +1,5 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery, type QueryCtx } from "../_generated/server";
-import { sourceCell, sourceKind } from "./validators";
-
-const driveSource = {
-  campaign: v.string(),
-  kind: sourceKind,
-  driveFileId: v.string(),
-  driveVersion: v.string(),
-};
-
-function sourceVersion(
-  ctx: QueryCtx,
-  source: { campaign: string; kind: "excel" | "csv"; driveFileId: string; driveVersion: string },
-) {
-  return ctx.db
-    .query("qaVisualSourceDocuments")
-    .withIndex("by_drive_version", (q) => q
-      .eq("campaign", source.campaign)
-      .eq("kind", source.kind)
-      .eq("driveFileId", source.driveFileId)
-      .eq("driveVersion", source.driveVersion))
-    .unique();
-}
-
-export const findDriveVersion = internalQuery({
-  args: driveSource,
-  handler: sourceVersion,
-});
-
-export const saveDriveVersion = internalMutation({
-  args: {
-    ...driveSource,
-    name: v.string(),
-    hash: v.string(),
-    bytes: v.number(),
-    updatedAt: v.number(),
-    storageId: v.id("_storage"),
-    cells: v.optional(v.array(sourceCell)),
-  },
-  handler: async (ctx, { cells, ...source }) => {
-    const existing = await sourceVersion(ctx, source);
-    if (existing) {
-      if (existing.storageId !== source.storageId) await ctx.storage.delete(source.storageId);
-      return existing._id;
-    }
-    const documentId = await ctx.db.insert("qaVisualSourceDocuments", source);
-    for (const cell of cells ?? [])
-      await ctx.db.insert("qaVisualClientRequirements", { documentId, cell });
-    return documentId;
-  },
-});
+import { internalMutation } from "../_generated/server";
 
 // Operator-only cleanup, scoped to this campaign and finished runs from before Excel imports.
 export const clearLegacyPilot = internalMutation({

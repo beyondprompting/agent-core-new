@@ -299,6 +299,7 @@ async function startRun(
     }));
   const runId = await ctx.db.insert("qaVisualRuns", {
     campaign,
+    campaignId: args.campaignId,
     requestedBy,
     snapshotId: data._id,
     ruleSetId,

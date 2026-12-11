@@ -311,23 +311,50 @@ async function setup() {
       status: "archived",
       createdBy: userId,
     });
-    const source = await ctx.db.insert("qaVisualSourceDocuments", {
-      campaign: "campaign",
-      name: "source",
-      hash: "hash",
-      storageId: await ctx.storage.store(new Blob(["source"])),
-    });
-    const snapshotId = await ctx.db.insert("qaVisualCampaignSnapshots", {
+    const source = await ctx.db.insert("qaVisualSourceFiles", {
       campaignId,
+      kind: "excel",
+      driveFileId: "source-file",
+      driveVersion: "1",
+      sha256: "hash",
+      name: "source",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      bytes: 6,
+      modifiedAt: 1,
+      storageId: await ctx.storage.store(new Blob(["source"])),
+      parserVersion: "1",
+    });
+    const snapshotId = await ctx.db.insert("qaVisualImports", {
+      campaignId,
+      trigger: "register",
+      status: "ready",
       fingerprint: "snapshot",
-      excelDocumentId: source,
-      csvDocumentId: source,
+      parserVersion: "1",
+      templateVersion: "1",
+      excelFileId: source,
+      csvFileId: source,
       deploymentFolderId: "deployment",
       ruleVersion: "rules",
       rules: [],
       notices: ["Aviso común"],
+      counts: {
+        images: 0,
+        linked: 0,
+        linkedWithNotices: 0,
+        blocked: 0,
+        csvRowsWithoutImage: 0,
+        ignoredFiles: 0,
+      },
+      manifest: [],
+      receipts: [],
+      ignoredFiles: [],
+      missingImages: [],
+      excludedPieceIds: [],
+      epoch: 1,
+      startedAt: 1,
+      updatedAt: 1,
     });
-    await ctx.db.patch(campaignId, { currentSnapshotId: snapshotId });
+    await ctx.db.patch(campaignId, { currentImportId: snapshotId });
     const ruleSetId = await ctx.db.insert("qaVisualRuleSets", {
       campaign: "campaign",
       version: "rules",
@@ -485,7 +512,10 @@ test("a draft keeps what is decided about its pieces, stays out of the lists and
 
   const stored = await s.t.run(async (ctx) => ({
     campaign: await ctx.db.get(campaignId),
-    imports: await ctx.db.query("qaVisualImports").collect(),
+    imports: await ctx.db
+      .query("qaVisualImports")
+      .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
+      .collect(),
   }));
   assert.equal(stored.campaign?.status, "draft");
   assert.equal(stored.campaign?.activeImportId, undefined);
@@ -535,8 +565,8 @@ test("card totals include every current piece, excluding old hashes, old policie
           },
         ],
       };
-      const importId = await ctx.db.insert("qaVisualCampaignPieces", {
-        snapshotId: s.snapshotId,
+      const importId = await ctx.db.insert("qaVisualImportPieces", {
+        importId: s.snapshotId,
         order: i,
         file: {
           name: input.name,
@@ -547,6 +577,21 @@ test("card totals include every current piece, excluding old hashes, old policie
           contentHash: "content",
         },
         input,
+        display: {
+          title: input.name,
+          fileName: input.name,
+          format: "Post",
+          width: 1080,
+          height: 1080,
+          channel: "META",
+          phase: "NOTORIEDAD",
+          inputHash: "current",
+          warning: 0,
+          blocking: 0,
+        },
+        disposition: "active",
+        requirementsHash: "req",
+        inputHash: "current",
       });
       const pieceId = await ctx.db.insert("qaVisualPieces", {
         campaignId: s.campaignId,
@@ -674,8 +719,8 @@ test("a failed import preserves the published snapshot and stale callbacks are i
     // A future scheduled job lets us inspect progress without running Drive.
     const jobId = await ctx.scheduler.runAfter(
       3_600_000,
-      internal.qaVisual.campaignSync.run,
-      { campaignId: s.campaignId, startedAt: 123 },
+      internal.qaVisual.campaignSnapshots.progress,
+      { campaignId: s.campaignId, startedAt: 123, stage: "listing" },
     );
     await ctx.db.patch(s.campaignId, {
       sync: { startedAt: 123, jobId, stage: "listing" },
@@ -1130,9 +1175,9 @@ test("a campaign reads each content of its CSV once, and keeps the version it wr
     content,
   );
   assert.equal(downloads, 1);
-  const rows = await s.t.run((c) =>
-    c.db.query("qaVisualSourceFiles").collect(),
-  );
+  const rows = (
+    await s.t.run((c) => c.db.query("qaVisualSourceFiles").collect())
+  ).filter((r) => r.kind === "csv");
   assert.deepEqual(
     rows.map((r) => [r.driveVersion, r.kind]),
     [

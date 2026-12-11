@@ -589,7 +589,7 @@ async function drainPendingSync(
     campaignId,
     reprocess && campaign.currentImportId
       ? "reprocess"
-      : campaign.currentImportId || campaign.currentSnapshotId
+      : campaign.currentImportId
         ? "manual"
         : "register",
   );
