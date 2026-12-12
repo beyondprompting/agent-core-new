@@ -208,7 +208,8 @@ test("every piece is checked for spelling and each error is reported", async (t)
   assert.equal(spelling.severity, "warning");
   assert.match(spelling.observed, /IMPERDIVLE → IMPERDIBLE; ULTIMOS → ÚLTIMOS/);
   const prompt = JSON.stringify(mockModel.doGenerateCalls[0].prompt);
-  assert.match(prompt, /El control spelling revisa todo el texto visible/);
+  assert.match(prompt, /El control spelling revisa únicamente el texto visible principal/);
+  assert.match(prompt, /NO revises ni reportes errores en textos legales/);
   assert.match(prompt, /Control general · ortografía/);
   assert.doesNotMatch(prompt, /instrucciones_del_equipo/);
   // A spelling error alone is a finding, even when every requirement passes.

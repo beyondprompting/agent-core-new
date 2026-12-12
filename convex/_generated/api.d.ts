@@ -146,6 +146,7 @@ import type * as qaVisual_model_collaboration from "../qaVisual/model/collaborat
 import type * as qaVisual_model_contracts from "../qaVisual/model/contracts.js";
 import type * as qaVisual_model_controls from "../qaVisual/model/controls.js";
 import type * as qaVisual_model_copies from "../qaVisual/model/copies.js";
+import type * as qaVisual_model_copyChunks from "../qaVisual/model/copyChunks.js";
 import type * as qaVisual_model_identity from "../qaVisual/model/identity.js";
 import type * as qaVisual_model_importContracts from "../qaVisual/model/importContracts.js";
 import type * as qaVisual_model_importProgress from "../qaVisual/model/importProgress.js";
@@ -353,6 +354,7 @@ declare const fullApi: ApiFromModules<{
   "qaVisual/model/contracts": typeof qaVisual_model_contracts;
   "qaVisual/model/controls": typeof qaVisual_model_controls;
   "qaVisual/model/copies": typeof qaVisual_model_copies;
+  "qaVisual/model/copyChunks": typeof qaVisual_model_copyChunks;
   "qaVisual/model/identity": typeof qaVisual_model_identity;
   "qaVisual/model/importContracts": typeof qaVisual_model_importContracts;
   "qaVisual/model/importProgress": typeof qaVisual_model_importProgress;

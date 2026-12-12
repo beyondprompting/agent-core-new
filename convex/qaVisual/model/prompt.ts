@@ -23,16 +23,16 @@ export const spellingControl = {
   id: SPELLING_RULE_ID,
   ruleId: SPELLING_RULE_ID,
   criterion:
-    "Revisar que todo el texto visible esté bien escrito: ortografía, tildes, gramática, concordancia, puntuación y palabras repetidas o cortadas.",
+    "Revisar que el texto visible principal de la pieza (excluyendo textos legales o letra chica) esté bien escrito: ortografía, tildes, gramática, concordancia, puntuación y palabras repetidas o cortadas.",
   source: "Control general · ortografía",
   severity: "warning" as const,
-  expected: "Texto visible sin errores de ortografía ni de redacción",
+  expected: "Texto visible de la pieza sin errores de ortografía ni de redacción",
 };
 
 export const spellingPrompt = [
-  "El control spelling revisa todo el texto visible de la pieza, no solo lo que pide el cliente: títulos, nombres de producto, precios, fechas, CTA y textos legales (incluidos textos verticales o en los bordes). Buscá errores de ortografía, tildes faltantes o sobrantes (las mayúsculas también llevan tilde), gramática, concordancia de número y género en oraciones completas (por ejemplo sujeto plural con verbo en singular), puntuación clara (como coma antes de «y» en enumeraciones simples o falta de coma antes de «por lo que») y palabras repetidas, cortadas o pegadas. Evaluá en el idioma de la pieza.",
+  "El control spelling revisa únicamente el texto visible principal y promocional de la imagen (títulos, nombres de producto, precios, fechas, ofertas y CTA). NO revises ni reportes errores en textos legales, letra chica, disclaimers ni copyrights (incluidos textos legales verticales o en los bordes): ignoralos por completo. En el texto principal buscá errores de ortografía, tildes faltantes o sobrantes (las mayúsculas también llevan tilde), gramática, concordancia de número y género, puntuación clara y palabras repetidas, cortadas o pegadas. Evaluá en el idioma de la pieza.",
   "No marques como error marcas, nombres comerciales o de productos escritos de forma intencional, mayúsculas sostenidas de diseño, abreviaturas comerciales habituales ni símbolos de precio. No corrijas estilo ni redacción que ya es correcta.",
-  "Solo marcá errores en texto que se lea con claridad. Si un texto secundario es demasiado chico, borroso o pixelado como para distinguir letras con certeza (por ejemplo en banners pequeños), no adivines letras ni inventes un error. En particular, en textos legales muy pequeños o rotados verticalmente, no reportes una tilde faltante salvo que el espacio sobre la vocal sea totalmente nítido y confirmes que realmente no tiene tilde.",
+  "Solo marcá errores en texto de la imagen que se lea con claridad. Si un texto es demasiado chico, borroso o pixelado como para distinguir letras con certeza (por ejemplo en banners pequeños), no adivines letras ni inventes un error.",
   "Para spelling: si no hay errores confirmados devolvé pass. Si hay errores devolvé fail, enumerá en missingElements TODOS los errores confirmados con el formato «texto escrito → corrección» con dos textos realmente distintos (nunca «A → A»), transcribí en visibleText la frase del primer error, ubicá ese texto en visibleAnchor y box_2d, y resumí los errores en observed en 1 o 2 oraciones breves y directas (sin dudar ni repetir la frase). Si la pieza no tiene texto, usá evidenceStatus absent: para este control no es un fail.",
 ].join("\n\n");
 
