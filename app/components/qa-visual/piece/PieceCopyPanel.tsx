@@ -6,6 +6,7 @@ import { AlertTriangle, Loader2, Sparkles } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { parseCopyRulesFromMatrix } from "@/convex/qaVisual/model/copies";
+import { CopyBlockSelector } from "./CopyBlockSelector";
 import { CopyItemCard } from "./CopyItemCard";
 import { CopyFindingList } from "./CopyFindingList";
 
@@ -220,43 +221,29 @@ export function PieceCopyPanel({
 
       {/* Piece-level manual block selector */}
       {blocks.length > 0 && (
-        <label
+        <div
           style={{
             display: "flex",
             flexDirection: "column",
-            gap: 4,
+            gap: 5,
             fontSize: 12,
           }}
         >
           <span style={{ fontWeight: 600, opacity: 0.8 }}>
             Bloque de copy vinculado
           </span>
-          <select
+          <CopyBlockSelector
+            blocks={blocks}
             value={pieceCopy?.blockKey ?? ""}
             disabled={analyzing || savingLink || isSyncing}
-            onChange={(e) => handleManualBlockChange(e.target.value)}
-            style={{
-              fontSize: 12,
-              padding: "6px 8px",
-              borderRadius: 6,
-              border: "1px solid rgba(148, 163, 184, 0.35)",
-              background: "transparent",
-            }}
-          >
-            <option value="">Sin copy vinculado</option>
-            {blocks.map((b) => (
-              <option key={b.blockKey} value={b.blockKey}>
-                {b.heading}
-                {b.moment ? ` · ${b.moment}` : ""} ({b.itemCount})
-              </option>
-            ))}
-          </select>
+            onChange={handleManualBlockChange}
+          />
           {pieceCopy?.linkReason && (
             <span style={{ fontSize: 11, opacity: 0.65 }}>
               {pieceCopy.linkReason}
             </span>
           )}
-        </label>
+        </div>
       )}
 
       {/* Matrix rules (COPY primary + COMENTARIOS secondary, copy-only) */}
