@@ -18,6 +18,13 @@ import {
   type CopyItem,
   type CopyRules,
 } from "./model/copies";
+import {
+  measureChunkCoverage,
+  measureDocumentCoverage,
+  splitCopyDocIntoChunks,
+  type CopyDocChunk,
+  type DocumentCoverage,
+} from "./model/copyChunks";
 import { qaCsvFixer } from "./qaModels";
 
 const extractedBlocksSchema = z.object({
@@ -73,58 +80,184 @@ const extractedBlocksSchema = z.object({
 });
 
 const EXTRACT_PROMPT = `Sos un extractor estructurado de documentos de Copies de campañas publicitarias.
-Recibís el texto plano de un archivo Word (.docx) con los copies de una campaña.
+Recibís un fragmento de texto plano de un archivo Word (.docx) con los copies de una campaña.
 Tu tarea es dividirlo en bloques normalizados (un bloque por combinación de fase, canal, medio/plataforma, formato, producto y momento/fecha si aplica).
 
 Reglas estrictas:
+- EXTRAÉ ABSOLUTAMENTE TODOS los bloques de copy presentes en el fragmento, desde el primero hasta el último. No te detengas en el primer bloque ni omitas bloques repetidos o variantes.
+- Si el prompt incluye «CONTEXTO PREVIO», usalo SOLO para completar fase, canal, medio/plataforma o formato heredados de encabezados anteriores; NO generes bloques para ese contexto previo.
 - Preservá el campo "text" de cada ítem LITERALMENTE igual a como aparece en el documento (NO corrijas errores de ortografía, tildes, puntuación, espacios ni mayúsculas: el validador de QA necesita ver el texto exacto original).
 - Si un mismo encabezado agrupa varios productos y reinicia "Versión 1:" / "Versión 2:" para cada producto, creá un bloque separado por producto.
 - Si existen dos bloques con el mismo producto/formato pero distinto momento (por ejemplo expectativa "Este miércoles 25" vs lanzamiento "Hoy 45 % off"), creá bloques separados y completá "moment".
 - Extraé "declaredLimit" como entero si el documento menciona un límite de caracteres para ese campo (ej. "máximo 150 caracteres" -> 150, "Títulos cortos 30 caracteres" -> 30).
 - Ignorá índices, carátulas vacías o líneas puramente decorativas sin copy.`;
 
+type RawExtractedBlock = z.infer<typeof extractedBlocksSchema>["blocks"][number];
+
+export type ExtractCopyBlocksResult = {
+  blocks: CopyBlock[];
+  coverage: DocumentCoverage;
+  retriedChunks: number;
+};
+
+const CHUNK_CONCURRENCY = 4;
+const SPLIT_RETRY_MIN_CHARS = 2_600;
+
+async function extractRawBlocksForFragment(args: {
+  fileName: string;
+  fragmentText: string;
+  contextHeader: string;
+  chunkLabel: string;
+  strictReminder?: boolean;
+}): Promise<RawExtractedBlock[]> {
+  const headerLines = [`Documento: ${args.fileName} (${args.chunkLabel})`];
+  if (args.contextHeader) {
+    headerLines.push(
+      `CONTEXTO PREVIO (solo referencia de encabezados heredados, NO extraer bloques de acá): ${args.contextHeader}`,
+    );
+  }
+  if (args.strictReminder) {
+    headerLines.push(
+      "RECORDATORIO CRÍTICO: devolvé TODOS los bloques de copy del fragmento completo, sin omitir ni truncar ninguno.",
+    );
+  }
+
+  const { output } = await generateText({
+    model: qaCsvFixer.model,
+    output: Output.object({ schema: extractedBlocksSchema }),
+    system: EXTRACT_PROMPT,
+    prompt: `${headerLines.join("\n")}\n\n---\n${args.fragmentText}`,
+    temperature: 0.1,
+    maxOutputTokens: 16_384,
+  });
+
+  return output.blocks.filter((b) =>
+    b.items.some((it) => it.text.trim().length > 0),
+  );
+}
+
+async function extractChunkWithCoverageGuard(
+  fileName: string,
+  chunk: CopyDocChunk,
+  totalChunks: number,
+): Promise<{
+  rawBlocks: RawExtractedBlock[];
+  retried: boolean;
+  lowCoverage: boolean;
+}> {
+  const chunkLabel = `parte ${chunk.index + 1}/${totalChunks}`;
+  const firstBlocks = await extractRawBlocksForFragment({
+    fileName,
+    fragmentText: chunk.text,
+    contextHeader: chunk.contextHeader,
+    chunkLabel,
+  });
+  const firstCoverage = measureChunkCoverage(chunk.text, firstBlocks);
+  if (!firstCoverage.isLowCoverage) {
+    return { rawBlocks: firstBlocks, retried: false, lowCoverage: false };
+  }
+
+  // Coverage was suspiciously low: split chunk in half when large, else retry with strict reminder.
+  let retryBlocks: RawExtractedBlock[] = [];
+  if (chunk.text.length > SPLIT_RETRY_MIN_CHARS) {
+    const halfMax = Math.ceil(chunk.text.length / 2) + 200;
+    const subChunks = splitCopyDocIntoChunks(chunk.text, {
+      maxChunkChars: halfMax,
+      minChunkChars: Math.floor(chunk.text.length / 3),
+    });
+    if (subChunks.length > 1) {
+      const subResults = await Promise.all(
+        subChunks.map((sub, subIdx) => {
+          const combinedContext = [chunk.contextHeader, sub.contextHeader]
+            .filter(Boolean)
+            .join(" · ");
+          return extractRawBlocksForFragment({
+            fileName,
+            fragmentText: sub.text,
+            contextHeader: combinedContext,
+            chunkLabel: `${chunkLabel}.${subIdx + 1}`,
+            strictReminder: true,
+          });
+        }),
+      );
+      retryBlocks = subResults.flat();
+    }
+  }
+
+  if (retryBlocks.length === 0) {
+    retryBlocks = await extractRawBlocksForFragment({
+      fileName,
+      fragmentText: chunk.text,
+      contextHeader: chunk.contextHeader,
+      chunkLabel: `${chunkLabel} (reintento)`,
+      strictReminder: true,
+    });
+  }
+
+  const retryCoverage = measureChunkCoverage(chunk.text, retryBlocks);
+  if (retryCoverage.extractedChars >= firstCoverage.extractedChars) {
+    return {
+      rawBlocks: retryBlocks,
+      retried: true,
+      lowCoverage: retryCoverage.isLowCoverage,
+    };
+  }
+
+  return {
+    rawBlocks: firstBlocks,
+    retried: true,
+    lowCoverage: firstCoverage.isLowCoverage,
+  };
+}
+
 /**
  * Downloads a .docx (or exports a Google Doc) from Drive, extracts text via mammoth,
- * and normalizes it into structured CopyBlocks using Gemini Flash.
+ * splits it into safe section/paragraph chunks (~5.5k chars), and extracts structured
+ * CopyBlocks in parallel with coverage checks and automatic retries.
  */
 export async function extractCopyBlocksFromDriveDoc(
   file: DriveFile,
-): Promise<CopyBlock[]> {
+): Promise<ExtractCopyBlocksResult> {
   const bytes = await downloadDriveFile(file, copyDocLimit);
   const { value: rawText } = await mammoth.extractRawText({ buffer: bytes });
   const cleaned = rawText.replace(/\r\n/g, "\n").trim();
-  if (!cleaned) return [];
+  if (!cleaned) {
+    return {
+      blocks: [],
+      coverage: measureDocumentCoverage("", [], 0, 0),
+      retriedChunks: 0,
+    };
+  }
 
-  // Split very large documents into safe chunks (~45k chars) on double newlines
-  const chunks: string[] = [];
-  if (cleaned.length <= 48_000) {
-    chunks.push(cleaned);
-  } else {
-    let cursor = 0;
-    while (cursor < cleaned.length) {
-      let end = Math.min(cursor + 45_000, cleaned.length);
-      if (end < cleaned.length) {
-        const splitAt = cleaned.lastIndexOf("\n\n", end);
-        if (splitAt > cursor + 10_000) end = splitAt;
-      }
-      chunks.push(cleaned.slice(cursor, end));
-      cursor = end;
+  const chunks = splitCopyDocIntoChunks(cleaned);
+  const chunkResults: Array<{
+    rawBlocks: RawExtractedBlock[];
+    retried: boolean;
+    lowCoverage: boolean;
+  }> = new Array(chunks.length);
+
+  for (let i = 0; i < chunks.length; i += CHUNK_CONCURRENCY) {
+    const batch = chunks.slice(i, i + CHUNK_CONCURRENCY);
+    const settled = await Promise.all(
+      batch.map((chunk) =>
+        extractChunkWithCoverageGuard(file.name, chunk, chunks.length),
+      ),
+    );
+    for (let j = 0; j < settled.length; j++) {
+      chunkResults[i + j] = settled[j];
     }
   }
 
   const allBlocks: CopyBlock[] = [];
   let order = 0;
+  let lowCoverageChunks = 0;
+  let retriedChunks = 0;
 
-  for (const chunk of chunks) {
-    const { output } = await generateText({
-      model: qaCsvFixer.model,
-      output: Output.object({ schema: extractedBlocksSchema }),
-      system: EXTRACT_PROMPT,
-      prompt: `Documento: ${file.name}\n\n---\n${chunk}`,
-      temperature: 0.1,
-    });
+  for (const res of chunkResults) {
+    if (res.retried) retriedChunks++;
+    if (res.lowCoverage) lowCoverageChunks++;
 
-    for (const rawBlock of output.blocks) {
+    for (const rawBlock of res.rawBlocks) {
       const items: CopyItem[] = rawBlock.items
         .filter((it) => it.text.trim().length > 0)
         .map((it, idx) => ({
@@ -156,7 +289,18 @@ export async function extractCopyBlocksFromDriveDoc(
     }
   }
 
-  return allBlocks;
+  const coverage = measureDocumentCoverage(
+    cleaned,
+    allBlocks,
+    lowCoverageChunks,
+    chunks.length,
+  );
+
+  return {
+    blocks: allBlocks,
+    coverage,
+    retriedChunks,
+  };
 }
 
 const aiCopyQaSchema = z.object({

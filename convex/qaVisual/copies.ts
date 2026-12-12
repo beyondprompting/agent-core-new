@@ -217,6 +217,7 @@ export const campaignSyncContext = internalQuery({
         name: campaign.name,
         driveFolderId: campaign.driveFolderId,
         sourceSelection: campaign.sourceSelection,
+        copiesSyncStatus: campaign.copiesSync?.status,
       },
       pieces: pieces.map((p) => ({
         name: p.input.name,

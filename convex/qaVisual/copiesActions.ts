@@ -53,7 +53,7 @@ type AnalyzeCopiesResult = {
 async function executeCopiesSync(
   ctx: ActionCtx,
   campaignId: Id<"qaVisualCampaigns">,
-  options: { writeToCsv: boolean; skipAuth: boolean },
+  options: { writeToCsv: boolean; skipAuth: boolean; forceRefresh: boolean },
 ): Promise<SyncCopiesResult> {
   // In test environments without Drive credentials, skip background sync silently.
   if (options.skipAuth && !process.env.QA_VISUAL_GOOGLE_SERVICE_ACCOUNT_JSON) {
@@ -174,11 +174,15 @@ async function executeCopiesSync(
       }
     }
 
-    // 2. Extract CopyBlocks from Drive COPIES doc (reusing cached blocks if doc version is unchanged)
+    // 2. Extract CopyBlocks from Drive COPIES doc (reusing cached blocks only when the previous sync was ready and doc version is unchanged)
     let blocks: CopyBlock[] = [];
+    let extractionIncomplete = false;
+    let extractionCoverageRatio: number | null = null;
     if (copyDoc) {
       const firstCached = context.cachedBlocks[0];
       const canReuseCache =
+        !options.forceRefresh &&
+        context.campaign.copiesSyncStatus === "ready" &&
         context.cachedBlocks.length > 0 &&
         firstCached?.sourceFileId === copyDoc.id &&
         Boolean(copyDoc.version) &&
@@ -199,7 +203,10 @@ async function executeCopiesSync(
           items: b.items,
         }));
       } else {
-        blocks = await extractCopyBlocksFromDriveDoc(copyDoc);
+        const extracted = await extractCopyBlocksFromDriveDoc(copyDoc);
+        blocks = extracted.blocks;
+        extractionIncomplete = extracted.coverage.isIncomplete;
+        extractionCoverageRatio = extracted.coverage.ratio;
       }
     }
 
@@ -296,19 +303,21 @@ async function executeCopiesSync(
     const totalPieces = pieceCopies.length;
     const linkedPieces = pieceCopies.filter((p) => p.items.length > 0).length;
 
-    // 4. Mismatch guard: if a COPIES doc was parsed but almost no pieces matched (< 20% or 0),
-    // do NOT overwrite the CSV in Drive and surface a clear warning.
+    // 4. Incomplete-extraction & mismatch guards: do NOT overwrite Drive CSV or cache as ready.
     const isMismatch =
       Boolean(copyDoc) &&
       totalPieces > 0 &&
-      (blocks.length === 0 ||
+      (extractionIncomplete ||
+        blocks.length === 0 ||
         linkedPieces === 0 ||
         linkedPieces / totalPieces < 0.2);
 
     const mismatchWarning = isMismatch
-      ? blocks.length === 0
-        ? `No se pudieron extraer copies de «${copyDoc!.name}». Verificá que el documento tenga contenido de copies.`
-        : `El documento «${copyDoc!.name}» no parece coincidir con las piezas de esta campaña (${linkedPieces} de ${totalPieces} vinculadas). No se modificó el CSV en Drive; verificá que sea el archivo correcto.`
+      ? extractionIncomplete
+        ? `La lectura de «${copyDoc!.name}» salió incompleta (${blocks.length} ${blocks.length === 1 ? "bloque extraído" : "bloques extraídos"}, ${Math.round((extractionCoverageRatio ?? 0) * 100)}% de cobertura). No se modificó el CSV en Drive; probá con Reintentar.`
+        : blocks.length === 0
+          ? `No se pudieron extraer copies de «${copyDoc!.name}». Verificá que el documento tenga contenido de copies.`
+          : `El documento «${copyDoc!.name}» no parece coincidir con las piezas de esta campaña (${linkedPieces} de ${totalPieces} vinculadas). No se modificó el CSV en Drive; verificá que sea el archivo correcto.`
       : null;
 
     // 5. Write COPY column into Drive CSV (only when not mismatched and CSV exists)
@@ -336,22 +345,29 @@ async function executeCopiesSync(
       }
     }
 
-    // 6. Persist blocks + piece copies + campaign-level copiesSync status in Convex
+    // 6. Persist blocks + piece copies + campaign-level copiesSync status in Convex.
+    // Never stamp sourceVersion on incomplete/mismatched parses so they are never reused from cache.
+    const cacheableVersion =
+      !extractionIncomplete && !isMismatch ? copyDoc?.version : undefined;
+
     await ctx.runMutation(internal.qaVisual.copies.saveSyncedCopies, {
       campaignId,
       blocks: blocks.map((b) => ({
         ...b,
         ...(copyDoc ? { sourceFileId: copyDoc.id } : {}),
         ...(copyDoc ? { sourceFileName: copyDoc.name } : {}),
-        ...(copyDoc?.version ? { sourceVersion: copyDoc.version } : {}),
+        ...(cacheableVersion ? { sourceVersion: cacheableVersion } : {}),
       })),
       pieceCopies,
       ...(csvSyncedAt ? { csvSyncedAt } : {}),
       ...(csvSyncWarning ? { csvSyncWarning } : {}),
     });
 
-    const syncStatus: "ready" | "warning" =
-      mismatchWarning || csvSyncWarning ? "warning" : "ready";
+    const syncStatus: "ready" | "warning" | "error" = extractionIncomplete
+      ? "error"
+      : mismatchWarning || csvSyncWarning
+        ? "warning"
+        : "ready";
     const syncMessage =
       mismatchWarning ??
       csvSyncWarning ??
@@ -363,7 +379,7 @@ async function executeCopiesSync(
         status: syncStatus,
         ...(copyDoc ? { docName: copyDoc.name } : {}),
         ...(copyDoc ? { docFileId: copyDoc.id } : {}),
-        ...(copyDoc?.version ? { docVersion: copyDoc.version } : {}),
+        ...(cacheableVersion ? { docVersion: cacheableVersion } : {}),
         blockCount: blocks.length,
         linkedCount: linkedPieces,
         totalCount: totalPieces,
@@ -423,6 +439,7 @@ export const runBackgroundSync = internalAction({
     return executeCopiesSync(ctx, campaignId, {
       writeToCsv: true,
       skipAuth: true,
+      forceRefresh: false,
     });
   },
 });
@@ -440,6 +457,7 @@ export const syncFromDrive = action({
     return executeCopiesSync(ctx, campaignId, {
       writeToCsv,
       skipAuth: false,
+      forceRefresh: true,
     });
   },
 });

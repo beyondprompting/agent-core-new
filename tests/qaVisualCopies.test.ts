@@ -10,6 +10,11 @@ import {
   type CopyBlock,
   type CopyItem,
 } from "../convex/qaVisual/model/copies";
+import {
+  measureChunkCoverage,
+  measureDocumentCoverage,
+  splitCopyDocIntoChunks,
+} from "../convex/qaVisual/model/copyChunks";
 import { productionByPiece } from "../convex/qaVisual/model/productionCsv";
 
 describe("qaVisual/model/copies", () => {
@@ -191,5 +196,95 @@ describe("qaVisual/model/copies", () => {
       copyRule: "Máximo 150 caracteres",
       commentRule: "CTA: Descarga KFC APP",
     });
+  });
+
+  it("splits long copy docs into clean chunks with inherited section context and no lost lines", () => {
+    const sections: string[] = [
+      "MATRIZ_AVENGERS_NOVIEMBRE_2026",
+      "## ACCIONES DE VALOR NOTORIEDAD",
+      "",
+      "META- OFFLINE BRAND",
+      "Post Estático",
+    ];
+    for (let i = 1; i <= 35; i++) {
+      sections.push(
+        "",
+        `${i}. DOOM BURGER VARIANTE ${i}`,
+        "Máximo 150 caracteres",
+        `TÍTULO: ¡TANTO CAOS DA ANTOJO ${i}!`,
+        `CUERPO DE TEXTO: Doom Burger ${i} llegó a KFC. Avengers: Doomsday, solo en cines desde el 16 de diciembre. © 2026 Marvel`,
+      );
+    }
+    sections.push(
+      "",
+      "## CONSIDERACIÓN",
+      "",
+      "PMAX",
+      "Banner",
+    );
+    for (let i = 1; i <= 25; i++) {
+      sections.push(
+        "",
+        `${i}. FESTÍN DOOM ${i}`,
+        "Máximo 150 caracteres",
+        `TÍTULO: ¡EL CAOS HA LLEGADO ${i}!`,
+        `CUERPO DE TEXTO: Pide el Festín Doom ${i} en KFC App por $24,99 hoy mismo.`,
+      );
+    }
+
+    const fullDoc = sections.join("\n");
+    const chunks = splitCopyDocIntoChunks(fullDoc, { maxChunkChars: 3_000 });
+
+    assert.ok(chunks.length >= 4, `expected >= 4 chunks, got ${chunks.length}`);
+    assert.equal(chunks[0].contextHeader, "");
+    assert.ok(
+      chunks[1].contextHeader.includes("ACCIONES DE VALOR NOTORIEDAD"),
+      `expected inherited phase in chunk 1 contextHeader, got: ${chunks[1].contextHeader}`,
+    );
+    const lastChunk = chunks[chunks.length - 1];
+    assert.ok(
+      lastChunk.contextHeader.includes("CONSIDERACIÓN"),
+      `expected reset phase in last chunk contextHeader, got: ${lastChunk.contextHeader}`,
+    );
+    assert.ok(
+      !lastChunk.contextHeader.includes("NOTORIEDAD"),
+      `expected old phase NOTORIEDAD cleared after CONSIDERACIÓN, got: ${lastChunk.contextHeader}`,
+    );
+
+    // Every copy item text from the original doc must appear in at least one chunk
+    const joined = chunks.map((c) => c.text).join("\n");
+    assert.ok(joined.includes("¡TANTO CAOS DA ANTOJO 1!"));
+    assert.ok(joined.includes("¡TANTO CAOS DA ANTOJO 35!"));
+    assert.ok(joined.includes("Pide el Festín Doom 25 en KFC App por $24,99 hoy mismo."));
+  });
+
+  it("detects low chunk coverage and incomplete document extraction (e.g. 1 block from a 30KB doc)", () => {
+    const bigChunk = Array.from(
+      { length: 25 },
+      (_, i) =>
+        `META- OFFLINE BRAND\n${i + 1}. PRODUCTO ${i + 1}\nTÍTULO: Título de prueba ${i + 1}\nCUERPO DE TEXTO: Texto completo de copy para el producto ${i + 1} en KFC Ecuador.`,
+    ).join("\n\n");
+
+    const singleBlockCov = measureChunkCoverage(bigChunk, [
+      { items: [{ text: "Título de prueba 1" }, { text: "Texto completo de copy para el producto 1 en KFC Ecuador." }] },
+    ]);
+    assert.equal(singleBlockCov.isLowCoverage, true);
+    assert.ok(singleBlockCov.ratio < 0.1);
+
+    const healthyBlocks = Array.from({ length: 25 }, (_, i) => ({
+      items: [
+        { text: `Título de prueba ${i + 1}` },
+        { text: `Texto completo de copy para el producto ${i + 1} en KFC Ecuador.` },
+      ],
+    }));
+    const healthyCov = measureChunkCoverage(bigChunk, healthyBlocks);
+    assert.equal(healthyCov.isLowCoverage, false);
+    assert.ok(healthyCov.ratio > 0.5);
+
+    const incompleteDoc = measureDocumentCoverage(bigChunk, [healthyBlocks[0]], 1, 1);
+    assert.equal(incompleteDoc.isIncomplete, true);
+
+    const completeDoc = measureDocumentCoverage(bigChunk, healthyBlocks, 0, 1);
+    assert.equal(completeDoc.isIncomplete, false);
   });
 });
