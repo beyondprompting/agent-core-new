@@ -1,8 +1,9 @@
 "use node";
 
 import { ConvexError, v } from "convex/values";
-import { action } from "../_generated/server";
+import { action, internalAction, type ActionCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
 import {
   analyzePieceCopyWithAi,
   extractCopyBlocksFromDriveDoc,
@@ -33,6 +34,7 @@ type SyncCopiesResult = {
   csvUpdatedRows: number;
   csvSynced: boolean;
   csvSyncWarning: string | null;
+  mismatchWarning: string | null;
 };
 
 type SyncCsvColumnResult = {
@@ -48,27 +50,94 @@ type AnalyzeCopiesResult = {
   withIssues: number;
 };
 
-export const syncFromDrive = action({
-  args: {
-    campaignId: v.id("qaVisualCampaigns"),
-    writeToCsv: v.optional(v.boolean()),
-  },
-  handler: async (
-    ctx,
-    { campaignId, writeToCsv = true },
-  ): Promise<SyncCopiesResult> => {
-    const context = await ctx.runQuery(
-      internal.qaVisual.copies.campaignSyncContext,
-      { campaignId },
-    );
-    if (!context) throw new ConvexError("Campaña no disponible.");
+async function executeCopiesSync(
+  ctx: ActionCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+  options: { writeToCsv: boolean; skipAuth: boolean },
+): Promise<SyncCopiesResult> {
+  // In test environments without Drive credentials, skip background sync silently.
+  if (options.skipAuth && !process.env.QA_VISUAL_GOOGLE_SERVICE_ACCOUNT_JSON) {
+    await ctx.runMutation(internal.qaVisual.copies.setCopiesSyncStatus, {
+      campaignId,
+      copiesSync: undefined,
+    });
+    return {
+      ok: true,
+      docName: null,
+      blockCount: 0,
+      linkedPieces: 0,
+      totalPieces: 0,
+      csvColumnName: "COPY",
+      csvUpdatedRows: 0,
+      csvSynced: false,
+      csvSyncWarning: null,
+      mismatchWarning: null,
+    };
+  }
 
+  const context = await ctx.runQuery(
+    internal.qaVisual.copies.campaignSyncContext,
+    { campaignId, skipAuth: options.skipAuth },
+  );
+  if (!context) {
+    if (options.skipAuth) {
+      return {
+        ok: false,
+        docName: null,
+        blockCount: 0,
+        linkedPieces: 0,
+        totalPieces: 0,
+        csvColumnName: "COPY",
+        csvUpdatedRows: 0,
+        csvSynced: false,
+        csvSyncWarning: null,
+        mismatchWarning: null,
+      };
+    }
+    throw new ConvexError("Campaña no disponible.");
+  }
+
+  await ctx.runMutation(internal.qaVisual.copies.setCopiesSyncStatus, {
+    campaignId,
+    copiesSync: {
+      status: "syncing",
+      message: "Sincronizando copies de la campaña…",
+      updatedAt: Date.now(),
+    },
+  });
+
+  try {
     const state = await readFolderState(
       folderUrl(context.campaign.driveFolderId),
       context.campaign.sourceSelection ?? {},
     );
     if ("error" in state) {
-      throw new ConvexError(state.error ?? "No se pudo leer la carpeta de Drive.");
+      throw new Error(state.error ?? "No se pudo leer la carpeta de Drive.");
+    }
+
+    const copyDoc = state.copyDoc;
+    const hasCsvCopies = context.pieces.some((p) =>
+      Boolean(p.production?.copy?.trim()),
+    );
+
+    // If the campaign has neither a COPIES document nor a COPY column in the CSV, clear status cleanly.
+    if (!copyDoc && !hasCsvCopies) {
+      await ctx.runMutation(internal.qaVisual.copies.setCopiesSyncStatus, {
+        campaignId,
+        copiesSync: undefined,
+      });
+      return {
+        ok: true,
+        docName: null,
+        blockCount: 0,
+        linkedPieces: 0,
+        totalPieces: context.pieces.length,
+        csvColumnName: "COPY",
+        csvUpdatedRows: 0,
+        csvSynced: false,
+        csvSyncWarning: null,
+        mismatchWarning: null,
+      };
     }
 
     // 1. Read matrix COPY + COMENTARIOS columns per row (ignoring REGLAS tab)
@@ -85,7 +154,6 @@ export const syncFromDrive = action({
       }
     }
 
-    // Map each piece to its matrix order row so we know its COPY + COMENTARIOS rules
     const overrideMap = new Map(
       context.overrides.map((o) => [o.pieceKey, o.row]),
     );
@@ -106,11 +174,33 @@ export const syncFromDrive = action({
       }
     }
 
-    // 2. Extract CopyBlocks from optional Drive COPIES doc (if present)
+    // 2. Extract CopyBlocks from Drive COPIES doc (reusing cached blocks if doc version is unchanged)
     let blocks: CopyBlock[] = [];
-    const copyDoc = state.copyDoc;
     if (copyDoc) {
-      blocks = await extractCopyBlocksFromDriveDoc(copyDoc);
+      const firstCached = context.cachedBlocks[0];
+      const canReuseCache =
+        context.cachedBlocks.length > 0 &&
+        firstCached?.sourceFileId === copyDoc.id &&
+        Boolean(copyDoc.version) &&
+        firstCached?.sourceVersion === copyDoc.version;
+
+      if (canReuseCache) {
+        blocks = context.cachedBlocks.map((b) => ({
+          blockKey: b.blockKey,
+          order: b.order,
+          heading: b.heading,
+          ...(b.phase ? { phase: b.phase } : {}),
+          ...(b.channel ? { channel: b.channel } : {}),
+          ...(b.platform ? { platform: b.platform } : {}),
+          ...(b.format ? { format: b.format } : {}),
+          ...(b.product ? { product: b.product } : {}),
+          ...(b.moment ? { moment: b.moment } : {}),
+          ...(b.notes ? { notes: b.notes } : {}),
+          items: b.items,
+        }));
+      } else {
+        blocks = await extractCopyBlocksFromDriveDoc(copyDoc);
+      }
     }
 
     const blockMap = new Map(blocks.map((b) => [b.blockKey, b]));
@@ -162,7 +252,6 @@ export const syncFromDrive = action({
         }
       }
 
-      // Fallback: if no COPIES doc matched, read existing COPY/COPIES column from the CSV
       if (!items.length && p.production?.copy?.trim()) {
         items = [
           {
@@ -204,13 +293,36 @@ export const syncFromDrive = action({
       };
     });
 
-    // 4. Write COPY column into Drive CSV (if requested and CSV exists and we have copies)
+    const totalPieces = pieceCopies.length;
+    const linkedPieces = pieceCopies.filter((p) => p.items.length > 0).length;
+
+    // 4. Mismatch guard: if a COPIES doc was parsed but almost no pieces matched (< 20% or 0),
+    // do NOT overwrite the CSV in Drive and surface a clear warning.
+    const isMismatch =
+      Boolean(copyDoc) &&
+      totalPieces > 0 &&
+      (blocks.length === 0 ||
+        linkedPieces === 0 ||
+        linkedPieces / totalPieces < 0.2);
+
+    const mismatchWarning = isMismatch
+      ? blocks.length === 0
+        ? `No se pudieron extraer copies de «${copyDoc!.name}». Verificá que el documento tenga contenido de copies.`
+        : `El documento «${copyDoc!.name}» no parece coincidir con las piezas de esta campaña (${linkedPieces} de ${totalPieces} vinculadas). No se modificó el CSV en Drive; verificá que sea el archivo correcto.`
+      : null;
+
+    // 5. Write COPY column into Drive CSV (only when not mismatched and CSV exists)
     let csvSyncedAt: number | undefined;
     let csvSyncWarning: string | undefined;
     let csvUpdatedRows = 0;
     let csvColumnName = "COPY";
 
-    if (writeToCsv && state.csv && copyByPieceKey.size > 0) {
+    if (
+      options.writeToCsv &&
+      !isMismatch &&
+      state.csv &&
+      copyByPieceKey.size > 0
+    ) {
       const writeResult = await writeCopyColumnToDriveCsv(
         state.csv,
         copyByPieceKey,
@@ -224,7 +336,7 @@ export const syncFromDrive = action({
       }
     }
 
-    // 5. Persist blocks + piece copies in Convex
+    // 6. Persist blocks + piece copies + campaign-level copiesSync status in Convex
     await ctx.runMutation(internal.qaVisual.copies.saveSyncedCopies, {
       campaignId,
       blocks: blocks.map((b) => ({
@@ -238,17 +350,167 @@ export const syncFromDrive = action({
       ...(csvSyncWarning ? { csvSyncWarning } : {}),
     });
 
+    const syncStatus: "ready" | "warning" =
+      mismatchWarning || csvSyncWarning ? "warning" : "ready";
+    const syncMessage =
+      mismatchWarning ??
+      csvSyncWarning ??
+      `${linkedPieces} de ${totalPieces} piezas vinculadas${csvSyncedAt ? ` · columna ${csvColumnName} actualizada en el CSV` : ""}.`;
+
+    await ctx.runMutation(internal.qaVisual.copies.setCopiesSyncStatus, {
+      campaignId,
+      copiesSync: {
+        status: syncStatus,
+        ...(copyDoc ? { docName: copyDoc.name } : {}),
+        ...(copyDoc ? { docFileId: copyDoc.id } : {}),
+        ...(copyDoc?.version ? { docVersion: copyDoc.version } : {}),
+        blockCount: blocks.length,
+        linkedCount: linkedPieces,
+        totalCount: totalPieces,
+        csvSynced: Boolean(csvSyncedAt),
+        message: syncMessage,
+        updatedAt: Date.now(),
+      },
+    });
+
     return {
       ok: true,
       docName: copyDoc?.name ?? null,
       blockCount: blocks.length,
-      linkedPieces: pieceCopies.filter((p) => p.items.length > 0).length,
-      totalPieces: pieceCopies.length,
+      linkedPieces,
+      totalPieces,
       csvColumnName,
       csvUpdatedRows,
       csvSynced: Boolean(csvSyncedAt),
       csvSyncWarning: csvSyncWarning ?? null,
+      mismatchWarning,
     };
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "No se pudieron sincronizar los copies de la campaña.";
+    await ctx.runMutation(internal.qaVisual.copies.setCopiesSyncStatus, {
+      campaignId,
+      copiesSync: {
+        status: "error",
+        message,
+        updatedAt: Date.now(),
+      },
+    });
+    if (!options.skipAuth) {
+      throw new ConvexError(message);
+    }
+    return {
+      ok: false,
+      docName: null,
+      blockCount: 0,
+      linkedPieces: 0,
+      totalPieces: context.pieces.length,
+      csvColumnName: "COPY",
+      csvUpdatedRows: 0,
+      csvSynced: false,
+      csvSyncWarning: null,
+      mismatchWarning: null,
+    };
+  }
+}
+
+/** Scheduled automatically when a campaign import publishes (registration or Drive refresh). */
+export const runBackgroundSync = internalAction({
+  args: { campaignId: v.id("qaVisualCampaigns") },
+  handler: async (ctx, { campaignId }): Promise<SyncCopiesResult> => {
+    return executeCopiesSync(ctx, campaignId, {
+      writeToCsv: true,
+      skipAuth: true,
+    });
+  },
+});
+
+/** Campaign-level manual retry (used from the Recursos tab if a previous sync warned or failed). */
+export const syncFromDrive = action({
+  args: {
+    campaignId: v.id("qaVisualCampaigns"),
+    writeToCsv: v.optional(v.boolean()),
+  },
+  handler: async (
+    ctx,
+    { campaignId, writeToCsv = true },
+  ): Promise<SyncCopiesResult> => {
+    return executeCopiesSync(ctx, campaignId, {
+      writeToCsv,
+      skipAuth: false,
+    });
+  },
+});
+
+async function executeCsvColumnSync(
+  ctx: ActionCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+  skipAuth: boolean,
+): Promise<SyncCsvColumnResult> {
+  if (skipAuth && !process.env.QA_VISUAL_GOOGLE_SERVICE_ACCOUNT_JSON) {
+    return { ok: true, updatedRows: 0, warning: null };
+  }
+  const context = await ctx.runQuery(
+    internal.qaVisual.copies.campaignSyncContext,
+    { campaignId, skipAuth },
+  );
+  if (!context) {
+    if (skipAuth) return { ok: false, updatedRows: 0, warning: null };
+    throw new ConvexError("Campaña no disponible.");
+  }
+
+  const copies = await ctx.runQuery(internal.qaVisual.copies.pieceQaContext, {
+    campaignId,
+    skipAuth,
+  });
+  if (!copies?.length) {
+    return {
+      ok: true,
+      updatedRows: 0,
+      warning: "No hay copies vinculados para escribir en el CSV.",
+    };
+  }
+
+  const state = await readFolderState(
+    folderUrl(context.campaign.driveFolderId),
+    context.campaign.sourceSelection ?? {},
+  );
+  if ("error" in state || !state.csv) {
+    if (skipAuth) return { ok: false, updatedRows: 0, warning: null };
+    throw new ConvexError("No se encontró el CSV de producción en Drive.");
+  }
+
+  const copyByPieceKey = new Map<string, string>();
+  for (const c of copies) {
+    const formatted = formatCopyForCsv(c.items);
+    if (formatted) copyByPieceKey.set(c.pieceKey, formatted);
+  }
+
+  const writeResult = await writeCopyColumnToDriveCsv(
+    state.csv,
+    copyByPieceKey,
+  );
+  await ctx.runMutation(internal.qaVisual.copies.markCsvSyncStatus, {
+    campaignId,
+    ...(writeResult.ok ? { csvSyncedAt: Date.now() } : {}),
+    csvSyncWarning: writeResult.warning,
+  });
+
+  return {
+    ok: writeResult.ok,
+    columnName: writeResult.columnName,
+    updatedRows: writeResult.updatedRows,
+    warning: writeResult.warning ?? null,
+  };
+}
+
+/** Background CSV sync triggered after manually re-linking a piece's copy block. */
+export const syncCsvColumnBackground = internalAction({
+  args: { campaignId: v.id("qaVisualCampaigns") },
+  handler: async (ctx, { campaignId }): Promise<SyncCsvColumnResult> => {
+    return executeCsvColumnSync(ctx, campaignId, true);
   },
 });
 
@@ -256,49 +518,7 @@ export const syncFromDrive = action({
 export const syncCsvColumn = action({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }): Promise<SyncCsvColumnResult> => {
-    const context = await ctx.runQuery(
-      internal.qaVisual.copies.campaignSyncContext,
-      { campaignId },
-    );
-    if (!context) throw new ConvexError("Campaña no disponible.");
-
-    const copies = await ctx.runQuery(internal.qaVisual.copies.pieceQaContext, {
-      campaignId,
-    });
-    if (!copies?.length) {
-      return { ok: true, updatedRows: 0, warning: "No hay copies vinculados para escribir en el CSV." };
-    }
-
-    const state = await readFolderState(
-      folderUrl(context.campaign.driveFolderId),
-      context.campaign.sourceSelection ?? {},
-    );
-    if ("error" in state || !state.csv) {
-      throw new ConvexError("No se encontró el CSV de producción en Drive.");
-    }
-
-    const copyByPieceKey = new Map<string, string>();
-    for (const c of copies) {
-      const formatted = formatCopyForCsv(c.items);
-      if (formatted) copyByPieceKey.set(c.pieceKey, formatted);
-    }
-
-    const writeResult = await writeCopyColumnToDriveCsv(
-      state.csv,
-      copyByPieceKey,
-    );
-    await ctx.runMutation(internal.qaVisual.copies.markCsvSyncStatus, {
-      campaignId,
-      ...(writeResult.ok ? { csvSyncedAt: Date.now() } : {}),
-      csvSyncWarning: writeResult.warning,
-    });
-
-    return {
-      ok: writeResult.ok,
-      columnName: writeResult.columnName,
-      updatedRows: writeResult.updatedRows,
-      warning: writeResult.warning ?? null,
-    };
+    return executeCsvColumnSync(ctx, campaignId, false);
   },
 });
 
@@ -324,7 +544,6 @@ export const analyzeCopies = action({
     let passed = 0;
     let withIssues = 0;
 
-    // Process in small parallel batches of 4 to avoid rate limits
     for (let i = 0; i < targets.length; i += 4) {
       const batch = targets.slice(i, i + 4);
       await Promise.all(

@@ -572,6 +572,28 @@ async function publishManifest(
   });
   // Keep the existing image runner; moving images to their own pool is stage 3.
   await queueImageWarmup(ctx, row._id);
+
+  // Automatically sync optional Copies in background once the CSV & pieces are published.
+  const hasCopiesConfigured = Boolean(
+    campaign.sourceSelection?.copiesFolderId ||
+      campaign.sourceSelection?.copiesFileId ||
+      campaign.copiesSync,
+  );
+  if (hasCopiesConfigured || row.trigger === "manual") {
+    await ctx.db.patch(campaign._id, {
+      copiesSync: {
+        ...(campaign.copiesSync ?? {}),
+        status: "syncing",
+        message: "Sincronizando copies de la campaña…",
+        updatedAt: Date.now(),
+      },
+    });
+    await ctx.scheduler.runAfter(
+      0,
+      internal.qaVisual.copiesActions.runBackgroundSync,
+      { campaignId: campaign._id },
+    );
+  }
 }
 
 /** Starts any follow-up sync deferred while this import was running. */

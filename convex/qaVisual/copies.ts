@@ -1,4 +1,5 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "../_generated/api";
 import { internalMutation, internalQuery, mutation, query } from "../_generated/server";
 import { qaCampaign } from "./access";
 import { readPieces } from "./importRead";
@@ -31,6 +32,7 @@ export const listForCampaign = query({
         campaign.sourceSelection?.copiesFolderId ||
           campaign.sourceSelection?.copiesFileId,
       ),
+      copiesSync: campaign.copiesSync ?? null,
       blocks,
       pieceCopies,
     };
@@ -75,6 +77,7 @@ export const forPiece = query({
         campaign.sourceSelection?.copiesFolderId ||
           campaign.sourceSelection?.copiesFileId,
       ),
+      copiesSync: campaign.copiesSync ?? null,
     };
   },
 });
@@ -117,6 +120,11 @@ export const linkPieceBlock = mutation({
           updatedAt: now,
         });
       }
+      await ctx.scheduler.runAfter(
+        0,
+        internal.qaVisual.copiesActions.syncCsvColumnBackground,
+        { campaignId },
+      );
       return { ok: true };
     }
 
@@ -164,21 +172,37 @@ export const linkPieceBlock = mutation({
       });
     }
 
+    // Automatically keep the CSV COPY column in sync after manual re-linking
+    await ctx.scheduler.runAfter(
+      0,
+      internal.qaVisual.copiesActions.syncCsvColumnBackground,
+      { campaignId },
+    );
+
     return { ok: true };
   },
 });
 
 export const campaignSyncContext = internalQuery({
-  args: { campaignId: v.id("qaVisualCampaigns") },
-  handler: async (ctx, { campaignId }) => {
-    const { campaign } = await qaCampaign(ctx, campaignId);
-    if (!campaign) return null;
+  args: {
+    campaignId: v.id("qaVisualCampaigns"),
+    skipAuth: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { campaignId, skipAuth }) => {
+    const campaign = skipAuth
+      ? await ctx.db.get(campaignId)
+      : (await qaCampaign(ctx, campaignId)).campaign;
+    if (!campaign || campaign.status !== "active") return null;
     const pieces = campaign.currentImportId
       ? await readPieces(ctx, campaign.currentImportId, false)
       : [];
-    const [existingCopies, overrides] = await Promise.all([
+    const [existingCopies, existingBlocks, overrides] = await Promise.all([
       ctx.db
         .query("qaVisualPieceCopies")
+        .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
+        .collect(),
+      ctx.db
+        .query("qaVisualCopyBlocks")
         .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
         .collect(),
       ctx.db
@@ -186,6 +210,7 @@ export const campaignSyncContext = internalQuery({
         .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
         .collect(),
     ]);
+    existingBlocks.sort((a, b) => a.order - b.order);
     return {
       campaign: {
         _id: campaign._id,
@@ -201,6 +226,22 @@ export const campaignSyncContext = internalQuery({
         price: p.input.production?.price ?? "",
         cta: p.input.production?.ctaAsset ?? "",
         validity: p.input.production?.dateAsset ?? "",
+      })),
+      cachedBlocks: existingBlocks.map((b) => ({
+        sourceFileId: b.sourceFileId,
+        sourceFileName: b.sourceFileName,
+        sourceVersion: b.sourceVersion,
+        blockKey: b.blockKey,
+        order: b.order,
+        heading: b.heading,
+        phase: b.phase,
+        channel: b.channel,
+        platform: b.platform,
+        format: b.format,
+        product: b.product,
+        moment: b.moment,
+        notes: b.notes,
+        items: b.items,
       })),
       manualLinks: existingCopies
         .filter((pc) => pc.linkSource === "manual" && pc.blockKey)
@@ -219,10 +260,13 @@ export const pieceQaContext = internalQuery({
   args: {
     campaignId: v.id("qaVisualCampaigns"),
     pieceName: v.optional(v.string()),
+    skipAuth: v.optional(v.boolean()),
   },
-  handler: async (ctx, { campaignId, pieceName }) => {
-    const { campaign } = await qaCampaign(ctx, campaignId);
-    if (!campaign) return null;
+  handler: async (ctx, { campaignId, pieceName, skipAuth }) => {
+    const campaign = skipAuth
+      ? await ctx.db.get(campaignId)
+      : (await qaCampaign(ctx, campaignId)).campaign;
+    if (!campaign || campaign.status !== "active") return null;
     const pieces = campaign.currentImportId
       ? await readPieces(ctx, campaign.currentImportId, false)
       : [];
@@ -406,5 +450,35 @@ export const markCsvSyncStatus = internalMutation({
         updatedAt: now,
       });
     }
+  },
+});
+
+export const setCopiesSyncStatus = internalMutation({
+  args: {
+    campaignId: v.id("qaVisualCampaigns"),
+    copiesSync: v.optional(
+      v.object({
+        status: v.union(
+          v.literal("syncing"),
+          v.literal("ready"),
+          v.literal("warning"),
+          v.literal("error"),
+        ),
+        docName: v.optional(v.string()),
+        docFileId: v.optional(v.string()),
+        docVersion: v.optional(v.string()),
+        blockCount: v.optional(v.number()),
+        linkedCount: v.optional(v.number()),
+        totalCount: v.optional(v.number()),
+        csvSynced: v.optional(v.boolean()),
+        message: v.optional(v.string()),
+        updatedAt: v.number(),
+      }),
+    ),
+  },
+  handler: async (ctx, { campaignId, copiesSync }) => {
+    const campaign = await ctx.db.get(campaignId);
+    if (!campaign) return;
+    await ctx.db.patch(campaignId, { copiesSync });
   },
 });

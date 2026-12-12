@@ -499,7 +499,7 @@ function ReviewWorkspace({
           aria-label="Revisión visual"
           className={`review-layout ${!leftOpen ? "hide-left" : ""} ${!rightOpen ? "hide-right" : ""}`}
         >
-          {leftOpen && <FilesPanel session={session} />}
+          {leftOpen && <FilesPanel campaignId={campaignId} session={session} />}
           <section className="viewer" aria-label="Visor de pieza">
             <ViewerToolbar
               session={session}

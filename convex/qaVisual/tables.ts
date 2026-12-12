@@ -437,6 +437,25 @@ export const qaVisualTables = {
         briefFields: v.optional(v.array(v.string())),
       }),
     ),
+    copiesSync: v.optional(
+      v.object({
+        status: v.union(
+          v.literal("syncing"),
+          v.literal("ready"),
+          v.literal("warning"),
+          v.literal("error"),
+        ),
+        docName: v.optional(v.string()),
+        docFileId: v.optional(v.string()),
+        docVersion: v.optional(v.string()),
+        blockCount: v.optional(v.number()),
+        linkedCount: v.optional(v.number()),
+        totalCount: v.optional(v.number()),
+        csvSynced: v.optional(v.boolean()),
+        message: v.optional(v.string()),
+        updatedAt: v.number(),
+      }),
+    ),
   })
     .index("by_review_key", ["reviewKey"])
     .index("by_drive_folder", ["driveFolderId"])

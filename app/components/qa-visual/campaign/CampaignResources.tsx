@@ -1,7 +1,14 @@
 import { Eye, FileText } from "lucide-react";
 import type { QaInventory } from "@/app/lib/qa-visual/source";
+import { CampaignCopiesResourceCard } from "./CampaignCopiesResourceCard";
 
-export function CampaignResources({ inventory }: { inventory: QaInventory }) {
+export function CampaignResources({
+  campaignId,
+  inventory,
+}: {
+  campaignId?: string;
+  inventory: QaInventory;
+}) {
   return (
     <div className="campaign-tab-content">
       <span className="section-eyebrow">RECURSOS DE LA CAMPAÑA</span>
@@ -32,6 +39,7 @@ export function CampaignResources({ inventory }: { inventory: QaInventory }) {
           <p>{file?.name ?? "No disponible"}</p>
         </div>
       ))}
+      {campaignId && <CampaignCopiesResourceCard campaignId={campaignId} />}
       {Boolean(inventory.ignoredFiles?.length) && (
         <section
           className="qa-import-resource-list"

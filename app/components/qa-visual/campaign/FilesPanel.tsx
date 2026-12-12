@@ -26,6 +26,7 @@ import { usePieceKeyboardNavigation } from "@/app/hooks/qa-visual/use-piece-keyb
 import type { ReviewSession } from "@/app/hooks/qa-visual/use-review-session";
 
 export function FilesPanel({
+  campaignId,
   session: {
     pieces,
     inventory,
@@ -49,6 +50,7 @@ export function FilesPanel({
     drawing,
   },
 }: {
+  campaignId?: string;
   session: ReviewSession;
 }) {
   const listRef = usePieceKeyboardNavigation({
@@ -262,7 +264,7 @@ export function FilesPanel({
           }}
         />
       ) : (
-        <CampaignResources inventory={inventory} />
+        <CampaignResources campaignId={campaignId} inventory={inventory} />
       )}
       <div className="files-footer">
         <FileText size={14} />
