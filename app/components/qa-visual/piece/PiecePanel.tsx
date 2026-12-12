@@ -61,7 +61,7 @@ export function PiecePanel({
       ) : rightTab === "Copy" ? (
         <PieceCopyPanel
           campaignId={campaignId}
-          pieceName={piece.name}
+          pieceName={piece.filename}
         />
       ) : rightTab === "Versiones" ? (
         <PieceVersions session={session} />
