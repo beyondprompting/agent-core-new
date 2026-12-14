@@ -511,7 +511,10 @@ function ReviewWorkspace({
                 ),
               )}
             />
-            <ReviewCanvas session={session} />
+            <ReviewCanvas
+              session={session}
+              onExpand={() => setCarousel(true)}
+            />
           </section>
           {rightOpen && (
             <PiecePanel

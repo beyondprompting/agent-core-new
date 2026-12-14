@@ -375,6 +375,7 @@ html.dark .qa-visual .workspace,.dark .qa-visual .workspace{--client:#72d2da;--c
 .qa-visual .zoom-pill button{min-width:28px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--muted-text);padding:0 6px;font-variant-numeric:tabular-nums}
 .qa-visual .zoom-pill button:hover:not(:disabled){background:var(--surface-hover);color:var(--text)}
 .qa-visual .zoom-pill .zoom-pill-value{color:var(--text);min-width:52px}
+.qa-visual .zoom-pill .zoom-pill-divider{width:1px;height:16px;margin:0 2px;background:var(--line);flex-shrink:0}
 @media (max-width:620px){.qa-visual .viewer-toolbar.viewer-unified{gap:6px;padding:0 8px;justify-content:flex-start}.qa-visual .viewer-unified .tool-button{width:28px}}
 
 /* Text fields: no focus ring or heavy box. Focus only tints the field border (QA Visual only). */

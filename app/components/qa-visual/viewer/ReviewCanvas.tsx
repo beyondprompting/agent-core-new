@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { useMutation } from "convex/react";
-import { CircleHelp, ImageIcon, Plus, ShieldCheck, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  CircleHelp,
+  ImageIcon,
+  Maximize2,
+  Plus,
+  ShieldCheck,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 
 import { api } from "@/convex/_generated/api";
 import { Artwork } from "@/app/components/qa-visual/shared/visuals";
@@ -32,8 +40,10 @@ export function ReviewCanvas({
     onPointerMove,
     onPointerUp,
   },
+  onExpand,
 }: {
   session: ReviewSession;
+  onExpand?: () => void;
 }) {
   const retryImage = useMutation(api.qaVisual.imageWarmup.retryImage);
   const [retryingImage, setRetryingImage] = useState(false);
@@ -188,6 +198,19 @@ export function ReviewCanvas({
             >
               <ZoomIn size={14} />
             </button>
+            {onExpand && (
+              <>
+                <span className="zoom-pill-divider" aria-hidden />
+                <button
+                  type="button"
+                  aria-label="Ver en grande"
+                  title="Ver en grande"
+                  onClick={onExpand}
+                >
+                  <Maximize2 size={14} />
+                </button>
+              </>
+            )}
           </div>
           <span>
             <ShieldCheck size={13} />
