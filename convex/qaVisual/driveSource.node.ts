@@ -517,7 +517,7 @@ export async function inspectDriveFolder(
       status: "ok",
       title: root.name,
       detail:
-        "Accesible para QA Visual. Solo se escribe en Drive si pedís corregir el CSV de producción; la matriz del cliente nunca se modifica.",
+        "Accesible para QA Visual. La matriz del cliente nunca se modifica; el CSV solo se edita si pedís corregirlo o para completar celdas vacías de la columna COPY.",
     },
   ];
   for (const role of campaignFolders) {
@@ -607,7 +607,10 @@ export async function inspectDriveFolder(
         ? {
             status:
               importableCount > 1000 ? ("missing" as const) : ("ok" as const),
-            title: `${named("DESPLIEGUE")} · ${images.length} ${images.length === 1 ? "imagen" : "imágenes"} PNG o JPEG`,
+            title:
+              importableCount > images.length
+                ? `${named("DESPLIEGUE")} · ${images.length} ${images.length === 1 ? "pieza única" : "piezas únicas"} (${importableCount} archivos PNG/JPEG)`
+                : `${named("DESPLIEGUE")} · ${images.length} ${images.length === 1 ? "imagen" : "imágenes"} PNG o JPEG`,
             detail:
               importableCount > 1000
                 ? "Supera el límite de 1000 piezas por campaña."

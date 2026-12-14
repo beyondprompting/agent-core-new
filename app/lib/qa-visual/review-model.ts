@@ -34,6 +34,7 @@ export type Piece = {
   productionLinked: boolean;
   /** §5.5: pieces not linked to the CSV and the matrix, or excluded, are not analyzed. */
   mapping?: import("../../../convex/qaVisual/model/mappingStatus").MappingStatus;
+  unresolvedDuplicate?: boolean;
   clientRequirements?: ClientRequirement[];
   platform?: string;
   extension?: string;

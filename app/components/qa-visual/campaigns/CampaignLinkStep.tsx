@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode, RefObject } from "react";
+import type { RefObject } from "react";
 import { FileSpreadsheet, FileText, Images, Link2 } from "lucide-react";
 import {
   ClientPicker,
@@ -17,7 +17,6 @@ export function CampaignLinkStep({
   readOnly,
   disabled,
   onUrlChange,
-  serviceAccount,
 }: {
   clientOptions: ClientOptions | undefined;
   clientChoice: ClientChoice;
@@ -27,7 +26,6 @@ export function CampaignLinkStep({
   readOnly: boolean;
   disabled: boolean;
   onUrlChange: (nextUrl: string) => void;
-  serviceAccount: ReactNode;
 }) {
   return (
     <div className="qc-link-step">
@@ -57,7 +55,6 @@ export function CampaignLinkStep({
             placeholder="https://drive.google.com/drive/folders/…"
           />
         </div>
-        {serviceAccount}
       </div>
       <aside
         className="qc-guide"

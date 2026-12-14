@@ -286,6 +286,7 @@ export function buildPieceReview({
           ai: results[p.id]?.[p.currentVersion ?? 1],
           human: statuses[`${p.id}-${p.currentVersion ?? 1}`] ?? p.status,
           client: p.client,
+          unresolvedDuplicate: p.unresolvedDuplicate,
         },
         filters,
       ),

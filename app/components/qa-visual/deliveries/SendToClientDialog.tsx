@@ -347,11 +347,19 @@ function DeliveryForm({
       setSending(false);
     }
   }
+  const uncheckedExceptions = preview.eligible.filter(
+    (p) => p.withException && !chosen.has(p.pieceVersionId),
+  ).length;
   return (
     <>
       <div className="qa-dialog-body">
         <div className="qa-section-title">
-          <span>Listas para enviar · {preview.eligible.length}</span>
+          <span>
+            Listas para enviar · {preview.eligible.length}
+            {chosen.size < preview.eligible.length
+              ? ` (${chosen.size} seleccionadas${uncheckedExceptions > 0 ? `, ${uncheckedExceptions} con excepción sin marcar` : ""})`
+              : ""}
+          </span>
           <span style={{ display: "flex", gap: 12 }}>
             {/* The portal shows only what was already sent: before the first round it is empty. */}
             {preview.nextRound > 1 ? (

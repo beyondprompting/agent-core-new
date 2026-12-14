@@ -118,6 +118,9 @@ export function CampaignSnapshotViewer({
             threadCount,
             humanStatus,
             mappingStatus: pieceMappingStatus(issues),
+            unresolvedDuplicate: issues.some(
+              (issue) => issue.code === "file_duplicate_name",
+            ),
           }),
         ),
         production: Object.fromEntries(

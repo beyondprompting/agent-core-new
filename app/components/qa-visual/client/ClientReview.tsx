@@ -31,6 +31,7 @@ import { uploadRecording, useVoiceRecorder } from "@/app/hooks/qa-visual/use-voi
 import { portalClientState, type ClientState } from "@/app/lib/qa-visual/client-state";
 import { carouselOrder } from "@/app/lib/qa-visual/piece-filters";
 import { ProgressSummary } from "./ProgressSummary";
+import { ClientPieceCopy } from "./ClientPieceCopy";
 import { formatDate } from "@/app/lib/qa-visual/dates";
 
 type Tab = "pending" | "changes" | "approved";
@@ -562,6 +563,7 @@ function PiecePanel({
             </dl>
           </div>
         )}
+        <ClientPieceCopy items={data.item.copy} />
         <div className="qa-panel-section">
           <h4>
             <MessageSquare size={12} /> Cambios pedidos

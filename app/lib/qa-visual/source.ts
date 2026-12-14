@@ -26,6 +26,7 @@ export type QaInventory = {
     humanStatus?: import("./review-model").PieceStatus;
     /** §5.5: linked to the CSV and the matrix, excluded, or why it is not linked. */
     mappingStatus?: import("../../../convex/qaVisual/model/mappingStatus").MappingStatus;
+    unresolvedDuplicate?: boolean;
   })[];
   notices: string[];
   ignoredFiles?: { name: string; reason: string }[];

@@ -6,7 +6,6 @@ import {
   ArchiveRestore,
   ArrowRight,
   Check,
-  Copy,
   FileSpreadsheet,
   FileText,
   Images,
@@ -100,7 +99,6 @@ export function CampaignForm({
   const unarchiveCampaign = useMutation(
     api.qaVisual.campaignLifecycle.unarchive,
   );
-  const account = useQuery(api.qaVisual.campaigns.serviceAccount, {});
   // Every new campaign belongs to a client, chosen in the first step. Drafts saved before
   // this rule get it before being created.
   const needsClient = !campaign && (!draft || !draft.hasClient);
@@ -148,8 +146,6 @@ export function CampaignForm({
     useState<AssistantHandoff | null>(null);
   // The CSV was corrected or pieces were excluded: the campaign is already updating.
   const [updating, setUpdating] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState("");
   // Drive is being checked in the background while the saved check is shown.
   const [checking, setChecking] = useState(false);
   // Each check or action result invalidates the checks still in flight.
@@ -375,19 +371,6 @@ export function CampaignForm({
     }
   }
 
-  async function copyAccount() {
-    if (!account) return;
-    setCopyError("");
-    try {
-      await navigator.clipboard.writeText(account);
-      setCopied(true);
-    } catch {
-      setCopyError(
-        "No se pudo copiar. Seleccioná el correo y copialo manualmente.",
-      );
-    }
-  }
-
   function goTo(next: Step) {
     if (next === "pieces" && steps.indexOf(step) < steps.indexOf("pieces")) {
       void toPieces();
@@ -419,45 +402,6 @@ export function CampaignForm({
           ).length,
         }
       : undefined;
-
-  const serviceAccount = (
-    <>
-      <div className="qc-service-account">
-        <span>
-          Cuenta de servicio ·{" "}
-          {account ? (
-            <code>{account}</code>
-          ) : account === undefined ? (
-            "Cargando…"
-          ) : (
-            "No configurada"
-          )}
-        </span>
-        {account && (
-          <button
-            type="button"
-            className="qc-button ghost small"
-            onClick={copyAccount}
-          >
-            {copied ? (
-              <Check size={14} aria-hidden />
-            ) : (
-              <Copy size={14} aria-hidden />
-            )}
-            {copied ? "Copiado" : "Copiar"}
-          </button>
-        )}
-      </div>
-      <p className="qc-sr-only" role="status">
-        {copied ? "Correo de la cuenta de servicio copiado." : ""}
-      </p>
-      {copyError && (
-        <p className="qc-error" role="alert">
-          {copyError}
-        </p>
-      )}
-    </>
-  );
 
   return (
     <dialog
@@ -496,11 +440,7 @@ export function CampaignForm({
               ) : step === "pieces" ? (
                 "Cada pieza tiene que tener su fila en el CSV y su pedido en la matriz para poder analizarla."
               ) : (
-                <>
-                  Compartí la carpeta con la cuenta de servicio como{" "}
-                  <b>Lector</b> (o <b>Editor</b> si querés corregir el CSV de
-                  producción desde QA Visual) y pegá su enlace.
-                </>
+                "Elegí el cliente y pegá el enlace de la carpeta de Google Drive de la campaña."
               )}
             </p>
           </div>
@@ -583,7 +523,6 @@ export function CampaignForm({
                 setVerified("");
                 setError("");
               }}
-              serviceAccount={serviceAccount}
             />
           )}
 
@@ -640,7 +579,6 @@ export function CampaignForm({
                         onOpen={() => void toPieces()}
                       />
                     )}
-                    {!inspection.ok && serviceAccount}
                   </>
                 ) : (
                   <div className="qc-callout danger" role="alert">

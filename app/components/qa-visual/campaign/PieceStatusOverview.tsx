@@ -43,6 +43,7 @@ export function PieceStatusOverview({
     pieces.map((p) => ({
       human: statuses[`${p.id}-${p.currentVersion ?? 1}`] ?? p.status,
       client: p.client,
+      unresolvedDuplicate: p.unresolvedDuplicate,
     })),
   );
   const sentToClient = counts.sent + counts.viewed + counts.clientChanges + counts.final;

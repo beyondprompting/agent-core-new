@@ -101,20 +101,35 @@ export type PieceFilterFacts = {
   ai: AiReviewStatus | undefined;
   human: PieceStatus;
   client: ClientLike;
+  unresolvedDuplicate?: boolean;
 };
 
 
-export function pieceStage({ human, client }: { human: PieceStatus; client: ClientLike }): PieceStage {
+export function pieceStage({
+  human,
+  client,
+  unresolvedDuplicate,
+}: {
+  human: PieceStatus;
+  client: ClientLike;
+  unresolvedDuplicate?: boolean;
+}): PieceStage {
   if (client && !client.internalAhead) {
     if (client.state === "approved") return "final";
     if (client.state === "changesRequested") return "clientChanges";
     if (client.state === "viewed") return "viewed";
     return "sent";
   }
-  return human === "Aprobada" ? "ready" : "internal";
+  return human === "Aprobada" && !unresolvedDuplicate ? "ready" : "internal";
 }
 
-export function countStages(pieces: { human: PieceStatus; client: ClientLike }[]) {
+export function countStages(
+  pieces: {
+    human: PieceStatus;
+    client: ClientLike;
+    unresolvedDuplicate?: boolean;
+  }[],
+) {
   const counts = Object.fromEntries(PIECE_STAGES.map((s) => [s.key, 0])) as Record<PieceStage, number>;
   for (const piece of pieces) counts[pieceStage(piece)]++;
   return counts;

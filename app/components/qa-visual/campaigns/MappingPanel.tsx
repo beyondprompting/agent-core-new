@@ -2908,12 +2908,17 @@ export function MappingPanel({
   const stepOf =
     screen === "table" || screen === "changes" ? screen : "summary";
 
+  const extraDuplicateFiles = (
+    deploymentSummary?.conflictingDuplicates ?? []
+  ).reduce((n, d) => n + Math.max(0, d.files.length - 1), 0);
+
   return (
     <section className="qc-mapping" aria-labelledby="qc-mapping-title">
       <MappingHeaderBar
         complete={complete}
         linked={ready.linked}
         total={ready.total}
+        extraDuplicateFiles={extraDuplicateFiles}
         excluded={ready.excluded}
         pendingCount={pendingCount}
         editsCount={edits.length}

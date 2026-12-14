@@ -36,7 +36,11 @@ export function summarizeCampaignPieces(
   counts.notices = notices.size;
   // «approved» is the team's approval; the stages end in the client's final approval.
   const stages = countStages(
-    pieces.map((p) => ({ human: p.approved ? "Aprobada" : "Pendiente", client: p.client })),
+    pieces.map((p) => ({
+      human: p.approved ? "Aprobada" : "Pendiente",
+      client: p.client,
+      unresolvedDuplicate: p.unresolvedDuplicate,
+    })),
   );
   return { ...counts, stages };
 }

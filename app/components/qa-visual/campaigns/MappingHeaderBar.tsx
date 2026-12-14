@@ -16,6 +16,7 @@ export function MappingHeaderBar({
   complete,
   linked,
   total,
+  extraDuplicateFiles = 0,
   excluded,
   pendingCount,
   editsCount,
@@ -40,6 +41,7 @@ export function MappingHeaderBar({
   complete: boolean;
   linked: number;
   total: number;
+  extraDuplicateFiles?: number;
   excluded: number;
   pendingCount: number;
   editsCount: number;
@@ -74,7 +76,9 @@ export function MappingHeaderBar({
           </span>
           <div>
             <strong id="qc-mapping-title">
-              {linked} de {total} piezas vinculadas
+              {extraDuplicateFiles > 0
+                ? `${linked} de ${total} piezas únicas vinculadas (${total + extraDuplicateFiles} archivos con ${extraDuplicateFiles} ${extraDuplicateFiles === 1 ? "duplicado" : "duplicados"})`
+                : `${linked} de ${total} piezas vinculadas`}
             </strong>
             <p>
               {complete

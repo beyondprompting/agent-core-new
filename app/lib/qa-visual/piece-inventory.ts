@@ -87,6 +87,7 @@ export function toReviewPieces(
       clientRequirements: clientRequirements?.[file.name],
       productionLinked: Boolean(record),
       mapping: file.mappingStatus,
+      unresolvedDuplicate: file.unresolvedDuplicate,
     };
   });
 }

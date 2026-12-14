@@ -12,6 +12,7 @@ import {
   requireClientWriter,
 } from "./clientAccess";
 import { anchor, validateAnchor } from "./model/collaboration";
+import { pieceKey } from "./model/normalize";
 import { imageVariant, variantStorage, versionCopy } from "./imageCopies";
 
 /**
@@ -296,6 +297,31 @@ async function clientThreads(
   return resolved.filter((thread) => thread.comments.length > 0);
 }
 
+/** Client-safe copy for a delivered piece: only label + text, never internal QA findings. */
+async function pieceCopyForClient(
+  ctx: QueryCtx,
+  campaignId: Id<"qaVisualCampaigns">,
+  pieceVersionId: Id<"qaVisualPieceVersions">,
+): Promise<{ kind: string; text: string }[]> {
+  const version = await ctx.db.get(pieceVersionId);
+  if (!version) return [];
+  const key = pieceKey(version.fileName);
+  const pieceCopy = await ctx.db
+    .query("qaVisualPieceCopies")
+    .withIndex("by_campaign_piece", (q) =>
+      q.eq("campaignId", campaignId).eq("pieceKey", key),
+    )
+    .unique();
+  if (pieceCopy?.items.length) {
+    return pieceCopy.items
+      .filter((item) => item.text.trim().length > 0)
+      .map((item) => ({ kind: item.kind, text: item.text }));
+  }
+  const importPiece = await ctx.db.get(version.currentImportPieceId);
+  const csvCopy = importPiece?.input.production?.copy?.trim();
+  return csvCopy ? [{ kind: "Copy", text: csvCopy }] : [];
+}
+
 export const piece = query({
   args: { itemId: v.id("qaVisualDeliveryItems") },
   returns: v.object({
@@ -315,6 +341,7 @@ export const piece = query({
       publishedAt: v.number(),
       image: v.union(v.null(), v.object({ width: v.number(), height: v.number() })),
       fields: v.array(v.object({ key: v.string(), label: v.string(), value: v.string() })),
+      copy: v.array(v.object({ kind: v.string(), text: v.string() })),
     }),
     versions: v.array(
       v.object({
@@ -358,6 +385,7 @@ export const piece = query({
         })
       : [];
     const decision = item.currentDecisionId ? await ctx.db.get(item.currentDecisionId) : null;
+    const copy = await pieceCopyForClient(ctx, campaign._id, item.pieceVersionId);
     return {
       mode: access.mode,
       canApprove: access.canApprove && item.status === "active",
@@ -375,6 +403,7 @@ export const piece = query({
         publishedAt: item.publishedAt,
         image: item.image ?? null,
         fields: item.brief.fields,
+        copy,
       },
       versions: history
         .sort((a, b) => b.clientVersion - a.clientVersion)

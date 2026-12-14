@@ -238,19 +238,27 @@ export const pieceSummaries = query({
           const decision = version?.currentDecisionId
             ? await ctx.db.get(version.currentDecisionId)
             : null;
-          const review = version
+          const recentReviews = version
             ? await ctx.db
                 .query("qaVisualReviews")
                 .withIndex("by_version", (q) =>
                   q.eq("pieceVersionId", version._id),
                 )
                 .order("desc")
-                .first()
+                .take(10)
+            : [];
+          // Match the reviewer's view: consider current-input reviews in creation order,
+          // ignoring cancelled re-runs so a valid completed verdict is not lost.
+          const review = version
+            ? (recentReviews.find(
+                (r) =>
+                  r.status !== "cancelled" &&
+                  isCurrentReview(r.input, version.currentInputHash),
+              ) ?? null)
             : null;
-          const current =
-            review &&
-            version &&
-            isCurrentReview(review.input, version.currentInputHash);
+          const unresolvedDuplicate = Boolean(
+            input?.input.issues?.some((i) => i.code === "file_duplicate_name"),
+          );
           // Only the fields needed for the stage: the client approval is the final one.
           const client = await pieceClientStatus(ctx, piece);
           return {
@@ -261,11 +269,12 @@ export const pieceSummaries = query({
             approved:
               decision?.decision === "approved" &&
               decision.aiSeen.inputHash === version?.currentInputHash,
+            unresolvedDuplicate,
             verdict:
-              current && review.status === "completed"
+              review && review.status === "completed"
                 ? (review.verdict ?? null)
                 : null,
-            failed: Boolean(current && review.status === "failed"),
+            failed: Boolean(review && review.status === "failed"),
             issueKeys: (input?.input.issues ?? []).map((issue) =>
               issue.scope === "campaign"
                 ? `campaign:${issue.message}`
