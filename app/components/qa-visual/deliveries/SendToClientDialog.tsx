@@ -173,6 +173,8 @@ function ClientConfig({
                 ))}
               </select>
             </label>
+            {/* Only clients with brands show the brand field. */}
+            {((brands?.length ?? 0) > 0 || Boolean(brandId)) && (
             <label className="qa-field">
               <span>Marca <small>· opcional</small></span>
               <select value={brandId} onChange={(e) => setBrandId(e.target.value)} disabled={!clientId || clientFixed}>
@@ -184,6 +186,7 @@ function ClientConfig({
                 ))}
               </select>
             </label>
+            )}
           </div>
         </section>
 

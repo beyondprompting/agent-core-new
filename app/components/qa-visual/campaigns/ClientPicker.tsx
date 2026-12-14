@@ -73,8 +73,10 @@ export function ClientPicker({
       </div>
     );
 
+  // Most clients have no brands: the brand field only appears for a client that has them.
+  const hasBrands = Boolean(client) && (brands?.length ?? 0) > 0;
   return (
-    <div className="qc-client-picker">
+    <div className={`qc-client-picker${hasBrands ? "" : " single"}`}>
       <div>
         <label className="qc-label" htmlFor={`${id}-client`}>
           Cliente
@@ -99,38 +101,40 @@ export function ClientPicker({
           ))}
         </select>
       </div>
-      <div>
-        <label className="qc-label" htmlFor={`${id}-brand`}>
-          Marca{" "}
-          {client?.wholeClient !== false && (
-            <small className="qc-label-note">· opcional</small>
-          )}
-        </label>
-        <select
-          id={`${id}-brand`}
-          className="qc-client-select"
-          required={client?.wholeClient === false}
-          value={value.brandId ?? ""}
-          disabled={disabled || !client}
-          onChange={(event) =>
-            onChange({
-              clientId: value.clientId,
-              brandId: event.target.value || undefined,
-            })
-          }
-        >
-          <option value="">
-            {client?.wholeClient === false
-              ? "Elegir una marca…"
-              : "Todo el cliente"}
-          </option>
-          {(brands ?? []).map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
+      {hasBrands && (
+        <div>
+          <label className="qc-label" htmlFor={`${id}-brand`}>
+            Marca{" "}
+            {client?.wholeClient !== false && (
+              <small className="qc-label-note">· opcional</small>
+            )}
+          </label>
+          <select
+            id={`${id}-brand`}
+            className="qc-client-select"
+            required={client?.wholeClient === false}
+            value={value.brandId ?? ""}
+            disabled={disabled || !client}
+            onChange={(event) =>
+              onChange({
+                clientId: value.clientId,
+                brandId: event.target.value || undefined,
+              })
+            }
+          >
+            <option value="">
+              {client?.wholeClient === false
+                ? "Elegir una marca…"
+                : "Todo el cliente"}
             </option>
-          ))}
-        </select>
-      </div>
+            {(brands ?? []).map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <p className="qc-client-note">
         El cliente se elige una sola vez: después de crear la campaña no se
         puede cambiar.

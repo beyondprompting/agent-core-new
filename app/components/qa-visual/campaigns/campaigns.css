@@ -809,6 +809,9 @@ html.dark .qa-campaigns .qc-stepper .current .qc-step-num {
   gap: 0 12px;
   margin-bottom: 4px;
 }
+.qa-campaigns .qc-client-picker.single {
+  grid-template-columns: minmax(0, 1fr);
+}
 .qa-campaigns .qc-client-picker .qc-label {
   margin-top: 0;
 }
