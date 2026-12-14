@@ -138,9 +138,9 @@ export function CampaignCopiesResourceCard({
             {showRetry && (
               <button
                 type="button"
-                className="secondary-btn"
+                className="button secondary"
                 onClick={() => void run("sync")}
-                style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}
+                style={{ height: 30, width: "100%", fontSize: 11, padding: "0 8px", gap: 5 }}
               >
                 <RefreshCw size={12} />
                 {isWarning || isError ? "Reintentar sincronización" : "Sincronizar copies"}
@@ -149,10 +149,10 @@ export function CampaignCopiesResourceCard({
             {canWriteCsv && (
               <button
                 type="button"
-                className="secondary-btn"
+                className="button secondary"
                 onClick={() => void run("write")}
                 title="Reemplaza la columna COPY del CSV de producción en Drive con el texto actual de los copies. Cada importación ya completa sola las celdas vacías."
-                style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}
+                style={{ height: 30, width: "100%", fontSize: 11, padding: "0 8px", gap: 5 }}
               >
                 <Upload size={12} />
                 Reescribir copies en el CSV
