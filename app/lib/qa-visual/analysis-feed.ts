@@ -5,6 +5,7 @@ import type {
 } from "../../../convex/qaVisual/model/contracts";
 import { sourceLabel } from "../../../convex/qaVisual/model/contracts";
 import type { Comment, ReviewFeed } from "./review-model";
+import { formatDateTime } from "@/app/lib/qa-visual/dates";
 
 type AnalysisRow = {
   name: string;
@@ -103,7 +104,7 @@ export function buildAnalysisFeed(reviews: (AnalysisRow | null)[]): ReviewFeed {
               ? "Hallazgo bloqueante"
               : "Hallazgo",
         kind: "agent",
-        time: row.resultAt ? new Date(row.resultAt).toLocaleString() : "",
+        time: row.resultAt ? formatDateTime(row.resultAt) : "",
         body: `${finding.observed}${finding.locationStatus === "unlocated" ? " · Sin ubicación precisa" : ""}`,
         expected: finding.expected,
         observed: finding.observed,

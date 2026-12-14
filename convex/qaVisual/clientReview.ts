@@ -1,4 +1,5 @@
 import { ConvexError, v } from "convex/values";
+import { clientConfig } from "../../config/tenant.config";
 import type { Doc } from "../_generated/dataModel";
 import { mutation, query, type QueryCtx } from "../_generated/server";
 import { campaignInScope, clientInScope, requireCampaign } from "./access";
@@ -82,7 +83,8 @@ export const settings = query({
     const clients = await ctx.db.query("corClients").withIndex("by_name").take(500);
     return {
       enabled: Boolean(campaign.clientReview?.enabled),
-      agencyLabel: campaign.clientReview?.agencyLabel ?? "PTO99",
+      // Default signature: the agency of this deployment (config/tenant.config.ts), never a fixed name.
+      agencyLabel: campaign.clientReview?.agencyLabel ?? clientConfig.brand.shortName,
       approverIds: campaign.clientReview?.approverIds ?? [],
       briefFields:
         campaign.clientReview?.briefFields ?? BRIEF_FIELDS.map((f) => f.key),

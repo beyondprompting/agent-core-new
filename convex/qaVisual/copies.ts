@@ -1,5 +1,4 @@
 import { ConvexError, v } from "convex/values";
-import { internal } from "../_generated/api";
 import { internalMutation, internalQuery, mutation, query } from "../_generated/server";
 import { qaCampaign } from "./access";
 import { readPieces } from "./importRead";
@@ -91,7 +90,9 @@ export const linkPieceBlock = mutation({
   },
   handler: async (ctx, { campaignId, pieceName, blockKey }) => {
     const { campaign } = await qaCampaign(ctx, campaignId);
-    if (!campaign) throw new ConvexError("Campaña no disponible.");
+    // Archived or trashed campaigns are read-only, as in the rest of the editor.
+    if (!campaign || campaign.status !== "active")
+      throw new ConvexError("Campaña no disponible.");
 
     const key = pieceKey(pieceName);
     const existing = await ctx.db
@@ -120,11 +121,6 @@ export const linkPieceBlock = mutation({
           updatedAt: now,
         });
       }
-      await ctx.scheduler.runAfter(
-        0,
-        internal.qaVisual.copiesActions.syncCsvColumnBackground,
-        { campaignId },
-      );
       return { ok: true };
     }
 
@@ -172,13 +168,7 @@ export const linkPieceBlock = mutation({
       });
     }
 
-    // Automatically keep the CSV COPY column in sync after manual re-linking
-    await ctx.scheduler.runAfter(
-      0,
-      internal.qaVisual.copiesActions.syncCsvColumnBackground,
-      { campaignId },
-    );
-
+    // The CSV in Drive is not rewritten here: «Escribir copies en el CSV» (Recursos) does it on request.
     return { ok: true };
   },
 });

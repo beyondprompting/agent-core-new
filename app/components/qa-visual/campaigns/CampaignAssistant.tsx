@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAction } from "convex/react";
+import ReactMarkdown from "react-markdown";
 import {
   LoaderCircle,
   MessageSquare,
@@ -288,7 +289,13 @@ export function CampaignAssistant({
                 </>
               )}
             </span>
-            <div className="qc-assistant-text">{msg.text}</div>
+            <div className="qc-assistant-text">
+              {msg.role === "assistant" ? (
+                <ReactMarkdown skipHtml>{msg.text}</ReactMarkdown>
+              ) : (
+                msg.text
+              )}
+            </div>
           </div>
         ))}
         {messages.length > 0 && busy && (

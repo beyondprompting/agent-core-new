@@ -66,7 +66,7 @@ export function PiecePanel({
       ) : rightTab === "Versiones" ? (
         <PieceVersions session={session} />
       ) : (
-        <PieceHistory session={session} />
+        <PieceHistory session={session} client={piece.client} />
       )}
     </aside>
   );

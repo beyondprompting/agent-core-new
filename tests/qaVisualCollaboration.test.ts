@@ -1103,6 +1103,9 @@ test("a piece with AI, team and client approval cannot be sent again until one o
   assert.equal(second.clientVersion, 2);
   // Version 1 keeps its own history.
   assert.equal((await s.t.run((ctx) => ctx.db.get(sent._id)))!.clientState, "changesRequested");
+  // Each published round schedules the reviewers' notifications: let them run before the test ends.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await s.t.finishInProgressScheduledFunctions();
 });
 
 test("several pieces can be approved at once without overwriting decisions", async () => {

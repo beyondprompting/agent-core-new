@@ -432,12 +432,16 @@ async function executeCopiesSync(
   }
 }
 
-/** Scheduled automatically when a campaign import publishes (registration or Drive refresh). */
+/**
+ * Scheduled automatically when a campaign import publishes (registration or Drive refresh).
+ * It only reads the copies document: writing the CSV in Drive is never automatic (it would also
+ * change the CSV the next import reads).
+ */
 export const runBackgroundSync = internalAction({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }): Promise<SyncCopiesResult> => {
     return executeCopiesSync(ctx, campaignId, {
-      writeToCsv: true,
+      writeToCsv: false,
       skipAuth: true,
       forceRefresh: false,
     });
@@ -452,7 +456,7 @@ export const syncFromDrive = action({
   },
   handler: async (
     ctx,
-    { campaignId, writeToCsv = true },
+    { campaignId, writeToCsv = false },
   ): Promise<SyncCopiesResult> => {
     return executeCopiesSync(ctx, campaignId, {
       writeToCsv,

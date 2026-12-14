@@ -28,6 +28,8 @@ export type CsvRecord = { fields: CsvField[]; line: number };
 /**
  * Splits a CSV into records keeping where each field is, so a single cell can be replaced
  * without touching any other byte of the file. A leading BOM is kept in the offsets.
+ * `line` is the record's row number (the header is row 1), as a spreadsheet shows it: a field
+ * with line breaks (a multiline COPY) does not shift the rows below it.
  */
 export function csvTable(text: string) {
   const offset = text.startsWith("\uFEFF") ? 1 : 0;
@@ -41,8 +43,6 @@ export function csvTable(text: string) {
   let fields: CsvField[] = [],
     value = "",
     quoted = false,
-    line = 1,
-    start = 1,
     fieldStart = 0;
   const close = (end: number) => {
     fields.push({ value, start: fieldStart + offset, end: end + offset });
@@ -68,30 +68,27 @@ export function csvTable(text: string) {
       close(i);
       fieldStart = i + 1;
       if (char !== separator) {
-        records.push({ fields, line: start });
+        records.push({ fields, line: records.length + 1 });
         fields = [];
         if (char === "\r" && csv[i + 1] === "\n") {
           i++;
           fieldStart = i + 1;
         }
-        line++;
-        start = line;
       }
     } else {
       value += char;
-      if (char === "\n") line++;
     }
   }
   if (quoted)
     throw new Error("CSV inválido: hay un campo entre comillas sin cerrar.");
   if (fields.length || value) {
     close(csv.length);
-    records.push({ fields, line: start });
+    records.push({ fields, line: records.length + 1 });
   }
   return { separator, records };
 }
 
-/** csvLine points to the record's start, including records with multiline fields. */
+/** csvLine is the record's row number (header = 1), stable across multiline fields. */
 export function productionByPiece(
   text: string,
 ): Record<string, ProductionFields> {

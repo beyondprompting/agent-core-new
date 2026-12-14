@@ -242,7 +242,7 @@ test("adding or renaming another image and editing another production row does n
     ).inputs[0].contextKey,
   );
 });
-test("CSV preserves physical lines, BOM, semicolon, quoted text, and conflicting duplicate IDs", () => {
+test("CSV rows are numbered like a spreadsheet (a multiline field does not shift them), with BOM, semicolon, quoted text, and conflicting duplicate IDs", () => {
   const csv =
     '\uFEFFID_PIEZA;TXT_PRODUCTO;TXT_PRECIO\r\na.png;"FESTIN\nLOCURA";8,99\r\na.png;OTRO;9,99';
   const row = productionByPiece(csv).a;
@@ -250,7 +250,7 @@ test("CSV preserves physical lines, BOM, semicolon, quoted text, and conflicting
   assert.equal(row.product, "FESTIN\nLOCURA");
   assert.deepEqual(
     row.duplicates?.map((d) => d.csvLine),
-    [2, 4],
+    [2, 3],
   );
 });
 test("a configured rule without a per-piece reference stays unresolved instead of borrowing the baseline", () => {

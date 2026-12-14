@@ -6,6 +6,7 @@ import { ConvexError } from "convex/values";
 import { Building2, Check, Eye, FileText, LoaderCircle, Send, Settings2, Tag, UserCheck, Users, X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { clientConfig } from "@/config/tenant.config";
 
 const errorText = (error: unknown, fallback: string) => {
   const data = error instanceof ConvexError ? error.data : null;
@@ -270,7 +271,7 @@ function ClientConfig({
           </header>
           <label className="qa-field">
             <span className="sr-only">Nombre de la agencia</span>
-            <input value={agencyLabel} maxLength={60} placeholder="PTO99" onChange={(e) => setAgencyLabel(e.target.value)} />
+            <input value={agencyLabel} maxLength={60} placeholder={clientConfig.brand.shortName} onChange={(e) => setAgencyLabel(e.target.value)} />
           </label>
           <p className="qa-config-preview">
             El cliente ve las respuestas como <b>{agencyLabel.trim() || "Agencia"} · Nombre</b>
@@ -352,9 +353,16 @@ function DeliveryForm({
         <div className="qa-section-title">
           <span>Listas para enviar · {preview.eligible.length}</span>
           <span style={{ display: "flex", gap: 12 }}>
-            <a className="qa-link" href={`/workspace/reviews/${campaignId}`} target="_blank" rel="noreferrer">
-              <Eye size={12} /> Ver como el cliente
-            </a>
+            {/* The portal shows only what was already sent: before the first round it is empty. */}
+            {preview.nextRound > 1 ? (
+              <a className="qa-link" href={`/workspace/reviews/${campaignId}`} target="_blank" rel="noreferrer">
+                <Eye size={12} /> Ver como el cliente
+              </a>
+            ) : (
+              <span className="qa-muted" title="El cliente ve solo lo que ya se le envió.">
+                <Eye size={12} /> Vista del cliente: después de la primera ronda
+              </span>
+            )}
             <button className="qa-link" onClick={onConfigure}>
               <Settings2 size={12} /> Configuración del cliente
             </button>

@@ -14,6 +14,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ReviewSession } from "@/app/hooks/qa-visual/use-review-session";
 import { ClientAsks, VersionApprovals } from "./VersionTrail";
+import { formatDateTime } from "@/app/lib/qa-visual/dates";
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
@@ -159,7 +160,7 @@ export function PieceVersions({ session }: { session: ReviewSession }) {
                 <span className="version-file" title={v.fileName}>
                   {v.fileName}
                 </span>
-                <small>{new Date(v.at).toLocaleString()}</small>
+                <small>{formatDateTime(v.at)}</small>
                 <VersionApprovals version={v} />
               </div>
               {session.version === v.number && <Check size={14} />}
@@ -263,9 +264,10 @@ export function PieceVersions({ session }: { session: ReviewSession }) {
       <div className="info-note">
         <Layers size={16} />
         <span>
-          Una imagen corregida requiere su propio análisis, la aprobación del
-          equipo y la del cliente. Un cambio en el pedido conserva la decisión
-          con una advertencia.
+          Una imagen corregida tiene su propio análisis, aprobación del equipo y
+          del cliente. Si la campaña ya se analizó, la versión nueva se analiza
+          sola al incorporarse. Un cambio en el pedido conserva la decisión con
+          una advertencia.
         </span>
       </div>
     </div>

@@ -11,6 +11,7 @@ import {
   ThumbsUp,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
+import { formatDate } from "@/app/lib/qa-visual/dates";
 
 const thumb = (item: string) =>
   `/workspace/reviews/media?${new URLSearchParams({ item, variant: "thumbnail" })}`;
@@ -84,7 +85,7 @@ export function ClientCampaignList() {
                           {c.agencyLabel}
                           {c.lastRound ? ` · Ronda ${c.lastRound}` : ""}
                           {c.lastDeliveryAt
-                            ? ` · ${new Date(c.lastDeliveryAt).toLocaleDateString()}`
+                            ? ` · ${formatDate(c.lastDeliveryAt)}`
                             : ""}
                         </span>
                         <b>{c.name}</b>

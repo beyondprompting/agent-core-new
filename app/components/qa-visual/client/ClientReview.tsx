@@ -31,6 +31,7 @@ import { uploadRecording, useVoiceRecorder } from "@/app/hooks/qa-visual/use-voi
 import { portalClientState, type ClientState } from "@/app/lib/qa-visual/client-state";
 import { carouselOrder } from "@/app/lib/qa-visual/piece-filters";
 import { ProgressSummary } from "./ProgressSummary";
+import { formatDate } from "@/app/lib/qa-visual/dates";
 
 type Tab = "pending" | "changes" | "approved";
 type PieceData = FunctionReturnType<typeof api.qaVisual.clientPortal.piece>;
@@ -118,7 +119,7 @@ export function ClientReview({ campaignId }: { campaignId: string }) {
           {data.delivery && (
             <div className="qa-portal-eyebrow" style={{ marginTop: 10 }}>
               <Send size={13} /> Ronda {data.delivery.number} · enviada el{" "}
-              {new Date(data.delivery.publishedAt).toLocaleDateString()}
+              {formatDate(data.delivery.publishedAt)}
             </div>
           )}
           <h1>{data.campaign.name}</h1>
@@ -596,7 +597,7 @@ function PiecePanel({
           {approved ? (
             <div className="qa-decided tone-success">
               <Check size={14} />
-              Aprobada{data.decision ? ` por ${data.decision.author} · ${new Date(data.decision.at).toLocaleDateString()}` : ""}
+              Aprobada{data.decision ? ` por ${data.decision.author} · ${formatDate(data.decision.at)}` : ""}
             </div>
           ) : data.canApprove ? (
             <>
@@ -639,7 +640,7 @@ function ThreadView({
   const [replying, setReplying] = useState(false);
   if (!first) return null;
   const when = (at: number) =>
-    new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    new Date(at).toLocaleString("es-AR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
   const entry = (c: typeof first) => (
     <div className={`qa-cp-entry ${c.authorKind === "agency" ? "agency" : "client"}`}>
       <span className="qa-cp-avatar" aria-hidden>

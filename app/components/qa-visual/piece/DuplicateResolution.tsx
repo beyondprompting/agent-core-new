@@ -4,6 +4,7 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { campaignError } from "@/app/lib/qa-visual/campaign-model";
+import { formatDateTime } from "@/app/lib/qa-visual/dates";
 
 export function DuplicateResolution({
   pieceId,
@@ -111,7 +112,7 @@ export function DuplicateResolution({
                   .filter((m) => m.driveFileId !== data.currentDriveFileId)
                   .map((m) => (
                     <option key={m.driveFileId} value={m.driveFileId}>
-                      {m.name} · {new Date(m.createdAt).toLocaleString("es-AR")}{" "}
+                      {m.name} · {formatDateTime(m.createdAt)}{" "}
                       · {m.driveFileId.slice(0, 8)}
                     </option>
                   ))}

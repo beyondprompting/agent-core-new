@@ -3175,6 +3175,42 @@ html.dark .qa-campaigns ::selection {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Assistant replies are Markdown: lists and paragraphs format themselves. */
+.qa-campaigns .qc-assistant-text:has(> p, > ul, > ol) {
+  white-space: normal;
+}
+.qa-campaigns .qc-assistant-text > :first-child {
+  margin-top: 0;
+}
+.qa-campaigns .qc-assistant-text > :last-child {
+  margin-bottom: 0;
+}
+.qa-campaigns .qc-assistant-text p {
+  margin: 0 0 8px;
+}
+.qa-campaigns .qc-assistant-text ul,
+.qa-campaigns .qc-assistant-text ol {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+.qa-campaigns .qc-assistant-text ul {
+  list-style: disc;
+}
+.qa-campaigns .qc-assistant-text ol {
+  list-style: decimal;
+}
+.qa-campaigns .qc-assistant-text li {
+  margin: 2px 0;
+}
+.qa-campaigns .qc-assistant-text strong {
+  font-weight: 650;
+}
+.qa-campaigns .qc-assistant-text code {
+  font-size: 0.95em;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--qc-surface-2, rgba(127, 127, 127, 0.12));
+}
 .qa-campaigns .qc-assistant-loading {
   display: inline-flex;
   align-items: center;

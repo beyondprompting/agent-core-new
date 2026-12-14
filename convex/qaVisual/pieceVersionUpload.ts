@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import sharp from "sharp";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { action } from "../_generated/server";
 import {
@@ -14,6 +14,19 @@ import {
   listDriveFileRevisions,
   updateDriveFileContent,
 } from "./driveClient";
+
+/** Access and availability errors keep their own message instead of reading as a Drive failure. */
+function accessError(error: unknown): string | null {
+  if (error instanceof ConvexError) {
+    const data = error.data as unknown;
+    if (typeof data === "string") return data;
+    if (data && typeof data === "object" && "message" in data)
+      return String((data as { message: unknown }).message);
+  }
+  if (error instanceof Error && /Acceso denegado|QA Visual no está habilitado/.test(error.message))
+    return "No tenés acceso a esta pieza.";
+  return null;
+}
 
 export type PieceVersionUploadResult =
   | { ok: true; driveVersion?: string }
@@ -42,10 +55,18 @@ export const uploadNewVersion = action({
     ctx,
     { pieceId, storageId },
   ): Promise<PieceVersionUploadResult> => {
+    // The temporary upload is deleted only for someone allowed to upload to this piece, and only
+    // when it is a fresh image upload: a storage id is never a way to delete another file.
+    let ownsUpload = false;
     try {
       const target = await ctx.runQuery(
         internal.qaVisual.pieceVersions.uploadTarget,
         { pieceId },
+      );
+      ownsUpload = Boolean(
+        await ctx.runQuery(internal.qaVisual.pieceVersions.freshImageUpload, {
+          storageId,
+        }),
       );
       if (!target) {
         return {
@@ -170,6 +191,8 @@ export const uploadNewVersion = action({
           };
         }
       }
+      const denied = accessError(error);
+      if (denied) return { ok: false, error: denied };
       console.error("QA Visual: error al subir nueva versión a Drive", error);
       return {
         ok: false,
@@ -177,7 +200,7 @@ export const uploadNewVersion = action({
           "No se pudo subir la nueva versión a Google Drive. Intentá de nuevo en unos segundos.",
       };
     } finally {
-      await ctx.storage.delete(storageId).catch(() => {});
+      if (ownsUpload) await ctx.storage.delete(storageId).catch(() => {});
     }
   },
 });
@@ -337,6 +360,8 @@ export const restoreVersion = action({
           };
         }
       }
+      const denied = accessError(error);
+      if (denied) return { ok: false, error: denied };
       console.error("QA Visual: error al restaurar versión en Drive", error);
       return {
         ok: false,

@@ -481,6 +481,16 @@ export function MappingPanel({
     }
     return { choices, suggestions, staleChoices };
   }, [ready, review, saved, answers]);
+  // Choosing «Son lo mismo» makes the open panel taller («Vale para», «Aprobar»): keep it whole in
+  // view instead of leaving its buttons below the visible part of the table.
+  const openChoiceKey = open ? JSON.stringify(choices[open.piece] ?? null) : "";
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() =>
+      cellPop.current?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [open, openChoiceKey]);
   const scheduled = useMemo(() => new Set(reviewing?.scheduled), [reviewing]);
   // The free rows most similar to each piece without a row, as the table offers them.
   const similarRows = useMemo(

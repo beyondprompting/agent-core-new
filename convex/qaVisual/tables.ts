@@ -202,6 +202,10 @@ export const qaVisualTables = {
   })
     .index("by_storage", ["storageId"])
     .index("by_user", ["userId"]),
+  /** Each voice upload URL handed out, so the hourly limit counts uploads that are never used. */
+  qaVisualAudioUploadGrants: defineTable({
+    userId: v.id("users"),
+  }).index("by_user", ["userId"]),
   qaVisualPieces: defineTable({
     campaignId: v.id("qaVisualCampaigns"),
     key: v.string(),

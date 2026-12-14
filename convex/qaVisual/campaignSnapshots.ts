@@ -66,6 +66,8 @@ export async function queueOrDeferSync(
   ctx: MutationCtx,
   campaignId: Id<"qaVisualCampaigns">,
   reprocess = false,
+  /** Who caused it: a sync with a person behind it analyzes what changed, as «Actualizar» does. */
+  requestedBy?: Id<"users">,
 ) {
   const campaign = await ctx.db.get(campaignId);
   if (!campaign || campaign.status !== "active") return;
@@ -79,7 +81,7 @@ export async function queueOrDeferSync(
     });
     return;
   }
-  await queueSync(ctx, campaignId, effectiveReprocess);
+  await queueSync(ctx, campaignId, effectiveReprocess, requestedBy);
 }
 
 export const refresh = mutation({

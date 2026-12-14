@@ -26,10 +26,12 @@ export const generateUploadUrl = mutation({
     const viewer = await portalViewer(ctx);
     if (!viewer)
       throw new ConvexError({ code: "forbidden", message: "Iniciá sesión para grabar un audio." });
+    // Every URL counts, used or not: an upload that is never attached still takes storage.
+    const hourAgo = Date.now() - 3_600_000;
     const recent = await ctx.db
-      .query("qaVisualUploads")
+      .query("qaVisualAudioUploadGrants")
       .withIndex("by_user", (q) =>
-        q.eq("userId", viewer.userId).gt("_creationTime", Date.now() - 3_600_000),
+        q.eq("userId", viewer.userId).gt("_creationTime", hourAgo),
       )
       .take(UPLOADS_PER_HOUR);
     if (recent.length >= UPLOADS_PER_HOUR)
@@ -37,6 +39,14 @@ export const generateUploadUrl = mutation({
         code: "rate_limited",
         message: "Llegaste al límite de audios por hora. Probá de nuevo más tarde o escribí tu comentario.",
       });
+    const stale = await ctx.db
+      .query("qaVisualAudioUploadGrants")
+      .withIndex("by_user", (q) =>
+        q.eq("userId", viewer.userId).lt("_creationTime", hourAgo),
+      )
+      .take(50);
+    for (const grant of stale) await ctx.db.delete(grant._id);
+    await ctx.db.insert("qaVisualAudioUploadGrants", { userId: viewer.userId });
     return ctx.storage.generateUploadUrl();
   },
 });

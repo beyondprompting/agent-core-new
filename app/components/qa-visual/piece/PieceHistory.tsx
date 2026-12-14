@@ -1,7 +1,15 @@
 import { History } from "lucide-react";
 import type { ReviewSession } from "@/app/hooks/qa-visual/use-review-session";
+import type { PieceClientStatus } from "@/convex/qaVisual/clientReview";
+import { formatDateTime } from "@/app/lib/qa-visual/dates";
 
-export function PieceHistory({ session }: { session: ReviewSession }) {
+export function PieceHistory({
+  session,
+  client,
+}: {
+  session: ReviewSession;
+  client?: PieceClientStatus | null;
+}) {
   const data = session.detail;
   const events: { id: string; at: number; title: string; body: string }[] = [];
   const version = data?.versions.find((v) => v.number === session.version);
@@ -11,6 +19,14 @@ export function PieceHistory({ session }: { session: ReviewSession }) {
       at: version.at,
       title: `Versión ${version.number} incorporada`,
       body: version.fileName,
+    });
+  // The latest delivery of this version to the client (rounds are sent from «Enviar al cliente»).
+  if (version && client && String(client.pieceVersionId) === String(version.id))
+    events.push({
+      id: `delivery-${client.itemId}`,
+      at: client.at,
+      title: `Enviada al cliente · Ronda ${client.deliveryNumber}`,
+      body: `Versión ${client.clientVersion} del cliente`,
     });
   for (const review of data?.reviewHistory ?? [])
     events.push({
@@ -71,8 +87,8 @@ export function PieceHistory({ session }: { session: ReviewSession }) {
               </span>
               <strong>{event.title}</strong>
               {event.body && <p>{event.body}</p>}
-              <small>
-                {new Date(event.at).toLocaleString()} · Versión{" "}
+              <small style={{ display: "block" }}>
+                {formatDateTime(event.at)} · Versión{" "}
                 {session.version}
               </small>
             </div>

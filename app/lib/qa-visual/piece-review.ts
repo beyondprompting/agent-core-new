@@ -12,6 +12,7 @@ import { explainUnlinked, UNLINKED_REASON } from "./linking-explanation";
 import { toReviewPieces } from "./piece-inventory";
 import { pieceKey } from "@/convex/qaVisual/model/normalize";
 import { matchesPieceFilters, type PieceFilters } from "./piece-filters";
+import { formatDateTime } from "@/app/lib/qa-visual/dates";
 
 /** Projects persisted review data without changing the AI result or stored threads. */
 export function buildPieceReview({
@@ -132,7 +133,7 @@ export function buildPieceReview({
         role: finding ? "Hallazgo de un análisis anterior" : "Revisor",
         kind: finding ? "agent" : "human",
         body: finding?.observed ?? first?.body ?? "Hilo de revisión",
-        time: new Date(thread._creationTime).toLocaleString(),
+        time: formatDateTime(thread._creationTime),
         resolved: false,
         ...(finding
           ? {
@@ -167,7 +168,7 @@ export function buildPieceReview({
       id: entry._id,
       author: entry.author,
       body: entry.body,
-      time: new Date(entry._creationTime).toLocaleString(),
+      time: formatDateTime(entry._creationTime),
       canEdit: Boolean(entry.canEdit),
       visibility: entry.visibility ?? "internal",
       fromClient: entry.authorKind === "client",

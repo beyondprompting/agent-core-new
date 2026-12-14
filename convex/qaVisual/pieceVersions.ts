@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { internalMutation, internalQuery, mutation } from "../_generated/server";
 import { requireQaUser, requireQaViewer, visibleCampaign } from "./access";
 import { queueOrDeferSync } from "./campaignSnapshots";
@@ -9,6 +10,25 @@ export const generateUploadUrl = mutation({
   handler: async (ctx) => {
     await requireQaUser(ctx);
     return ctx.storage.generateUploadUrl();
+  },
+});
+
+/**
+ * Whether a storage id is a fresh image a QA user just uploaded (less than an hour old and not
+ * already used by a stored piece image), so the upload action may delete it after use.
+ */
+export const freshImageUpload = internalQuery({
+  args: { storageId: v.id("_storage") },
+  handler: async (ctx, { storageId }) => {
+    await requireQaViewer(ctx);
+    const meta = await ctx.db.system.get(storageId);
+    if (!meta || !(meta.contentType ?? "").startsWith("image/")) return false;
+    if (Date.now() - meta._creationTime > 60 * 60 * 1000) return false;
+    const used = await ctx.db
+      .query("qaVisualAssetVersions")
+      .withIndex("by_storage", (q) => q.eq("storageId", storageId))
+      .first();
+    return !used;
   },
 });
 
@@ -78,6 +98,9 @@ export const restoreTarget = internalQuery({
 export const triggerSyncAfterUpload = internalMutation({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }) => {
-    await queueOrDeferSync(ctx, campaignId, false);
+    // The uploader is the requester: in an analyzed campaign the new version is analyzed on its
+    // own once it is imported, like after «Actualizar desde Drive».
+    const user = await getAuthUserId(ctx);
+    await queueOrDeferSync(ctx, campaignId, false, user ?? undefined);
   },
 });
