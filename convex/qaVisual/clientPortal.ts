@@ -4,7 +4,7 @@ import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from 
 import { attachAudio, audioArg, claimAudio } from "./audio";
 import { campaignInScope } from "./access";
 import {
-  assignedToCampaignClient,
+  assignmentCoversCampaign,
   portalAuthor,
   portalViewer,
   requireClientCampaign,
@@ -104,15 +104,47 @@ export const campaigns = query({
     if (!viewer) return { mode: null, viewerName: null, campaigns: [] };
     const user = await ctx.db.get(viewer.userId);
     const viewerName = (user?.name || user?.email || "").split(/[\s@]/)[0] || null;
-    const rows = await ctx.db
-      .query("qaVisualCampaigns")
-      .withIndex("by_status", (q) => q.eq("status", "active"))
-      .take(500);
+
+    // External clients: query ONLY active campaigns of their authorized client(s) via by_client_status.
+    let rows: Doc<"qaVisualCampaigns">[] = [];
+    let assignmentsByClient = new Map<string, { brandId?: Id<"clientBrands"> }[]>();
+    if (viewer.mode === "client") {
+      const assignments = await ctx.db
+        .query("clientUserAssignments")
+        .withIndex("by_user", (q) => q.eq("userId", viewer.userId))
+        .take(200);
+      for (const a of assignments) {
+        const key = String(a.clientId);
+        const list = assignmentsByClient.get(key) ?? [];
+        list.push({ brandId: a.brandId });
+        assignmentsByClient.set(key, list);
+      }
+      const clientIds = [...new Set(assignments.map((a) => a.clientId))];
+      const batches = await Promise.all(
+        clientIds.map((clientId) =>
+          ctx.db
+            .query("qaVisualCampaigns")
+            .withIndex("by_client_status", (q) =>
+              q.eq("client.clientId", clientId).eq("status", "active"),
+            )
+            .take(200),
+        ),
+      );
+      rows = batches.flat();
+    } else {
+      rows = await ctx.db
+        .query("qaVisualCampaigns")
+        .withIndex("by_status", (q) => q.eq("status", "active"))
+        .take(500);
+    }
+
     const result = [];
     for (const campaign of rows) {
-      if (!campaign.client || !campaign.clientReview?.enabled) continue;
-      if (viewer.mode === "client" && !(await assignedToCampaignClient(ctx, viewer.userId, campaign)))
-        continue;
+      if (campaign.status !== "active" || !campaign.client || !campaign.clientReview?.enabled) continue;
+      if (viewer.mode === "client") {
+        const clientAssignments = assignmentsByClient.get(String(campaign.client.clientId)) ?? [];
+        if (!clientAssignments.some((a) => assignmentCoversCampaign(a, campaign))) continue;
+      }
       if (viewer.qa && !campaignInScope(viewer.qa, campaign)) continue;
       const items = await activeItems(ctx, campaign._id);
       if (!items.length && viewer.mode === "client") continue;
