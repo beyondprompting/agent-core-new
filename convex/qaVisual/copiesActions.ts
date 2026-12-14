@@ -53,7 +53,12 @@ type AnalyzeCopiesResult = {
 async function executeCopiesSync(
   ctx: ActionCtx,
   campaignId: Id<"qaVisualCampaigns">,
-  options: { writeToCsv: boolean; skipAuth: boolean; forceRefresh: boolean },
+  options: {
+    /** "fill": only empty COPY cells (automatic sync); "overwrite": every row (on request). */
+    writeToCsv: false | "fill" | "overwrite";
+    skipAuth: boolean;
+    forceRefresh: boolean;
+  },
 ): Promise<SyncCopiesResult> {
   // In test environments without Drive credentials, skip background sync silently.
   if (options.skipAuth && !process.env.QA_VISUAL_GOOGLE_SERVICE_ACCOUNT_JSON) {
@@ -335,6 +340,7 @@ async function executeCopiesSync(
       const writeResult = await writeCopyColumnToDriveCsv(
         state.csv,
         copyByPieceKey,
+        { onlyEmpty: options.writeToCsv === "fill" },
       );
       csvColumnName = writeResult.columnName;
       csvUpdatedRows = writeResult.updatedRows;
@@ -434,14 +440,15 @@ async function executeCopiesSync(
 
 /**
  * Scheduled automatically when a campaign import publishes (registration or Drive refresh).
- * It only reads the copies document: writing the CSV in Drive is never automatic (it would also
- * change the CSV the next import reads).
+ * It creates the COPY column and fills empty cells, but never rewrites a cell that already has
+ * text: a later sync leaves the CSV as it is (rewriting it on every refresh changed the file
+ * the next import reads). Replacing every cell is the explicit «Escribir copies en el CSV».
  */
 export const runBackgroundSync = internalAction({
   args: { campaignId: v.id("qaVisualCampaigns") },
   handler: async (ctx, { campaignId }): Promise<SyncCopiesResult> => {
     return executeCopiesSync(ctx, campaignId, {
-      writeToCsv: false,
+      writeToCsv: "fill",
       skipAuth: true,
       forceRefresh: false,
     });
@@ -459,7 +466,7 @@ export const syncFromDrive = action({
     { campaignId, writeToCsv = false },
   ): Promise<SyncCopiesResult> => {
     return executeCopiesSync(ctx, campaignId, {
-      writeToCsv,
+      writeToCsv: writeToCsv ? "overwrite" : false,
       skipAuth: false,
       forceRefresh: true,
     });

@@ -502,11 +502,14 @@ function escapeCsvCell(value: string, separator: string): string {
  * - If a `COPY` column already exists, updates it in place.
  * - Else if a `COPIES` column exists, updates it in place (avoiding duplicates).
  * - Else appends a new `COPY` column at the end of the header and every row.
+ * With `onlyEmpty`, cells that already have text are kept, so syncing again does not rewrite them.
  * Preserves BOM, original separator (`,` or `;`), line endings, and every other cell verbatim.
  */
 export function applyCopyColumnToCsv(
   csvText: string,
   copyByPieceKey: Map<string, string>,
+  /** Only fill empty COPY cells (creating the column if needed); never replace a written one. */
+  { onlyEmpty = false }: { onlyEmpty?: boolean } = {},
 ): {
   updatedCsv: string;
   changed: boolean;
@@ -567,7 +570,9 @@ export function applyCopyColumnToCsv(
     if (key && copyByPieceKey.has(key)) {
       const nextValue = copyByPieceKey.get(key) ?? "";
       const prevValue = rec.fields[copyIndex]?.value ?? "";
-      if (prevValue !== nextValue) {
+      if (onlyEmpty && prevValue.trim()) {
+        // Already written (by a person or an earlier sync): leave it exactly as it is.
+      } else if (prevValue !== nextValue) {
         cells[copyIndex] = escapeCsvCell(nextValue, separator);
         changed = true;
         updatedRows++;

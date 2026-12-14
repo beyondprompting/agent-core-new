@@ -80,7 +80,7 @@ export function PieceCopyPanel({
       });
       setFeedback(
         blockKey
-          ? "Bloque vinculado manualmente. Para pasarlo al CSV de Drive, usá «Escribir copies en el CSV» en Recursos."
+          ? "Bloque vinculado manualmente. Para reemplazar el texto que ya tiene el CSV de Drive, usá «Reescribir copies en el CSV» en Recursos."
           : "Copy desvinculado de esta pieza.",
       );
     } catch (e) {

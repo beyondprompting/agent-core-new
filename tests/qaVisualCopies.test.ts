@@ -126,6 +126,23 @@ describe("qaVisual/model/copies", () => {
     assert.equal(third.columnName, "COPIES");
     assert.equal(third.updatedCsv.split("\n")[0], "ID_PIEZA,COPIES");
     assert.equal(productionByPiece(third.updatedCsv).pieza_a.copy, formattedA);
+
+    // Automatic syncs only fill empty cells: a cell with text is never rewritten, even when the
+    // copy extracted this time is written differently («CUERPO DE TEXTO» vs «Cuerpo de texto»).
+    const rewritten = new Map(map);
+    rewritten.set("pieza_a", formattedA.toUpperCase());
+    rewritten.set("pieza_b", "Festín Doom");
+    const fill = applyCopyColumnToCsv(first.updatedCsv, rewritten, { onlyEmpty: true });
+    assert.equal(fill.updatedRows, 1);
+    const filled = productionByPiece(fill.updatedCsv);
+    assert.equal(filled.pieza_a.copy, formattedA);
+    assert.equal(filled.pieza_b.copy, "Festín Doom");
+    const again = applyCopyColumnToCsv(fill.updatedCsv, rewritten, { onlyEmpty: true });
+    assert.equal(again.changed, false);
+    // A new column is still created and filled.
+    const created = applyCopyColumnToCsv(originalCsv, map, { onlyEmpty: true });
+    assert.equal(created.columnName, "COPY");
+    assert.equal(productionByPiece(created.updatedCsv).pieza_a.copy, formattedA);
   });
 
   it("matches pieces to CopyBlocks and breaks ties using date/moment (HOY vs Expectativa)", () => {

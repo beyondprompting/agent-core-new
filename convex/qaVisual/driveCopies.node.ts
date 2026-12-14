@@ -397,6 +397,7 @@ export async function analyzePieceCopyWithAi(args: {
 export async function writeCopyColumnToDriveCsv(
   csvFile: DriveFile,
   copyByPieceKey: Map<string, string>,
+  options: { onlyEmpty?: boolean } = {},
 ): Promise<{
   ok: boolean;
   changed: boolean;
@@ -410,6 +411,7 @@ export async function writeCopyColumnToDriveCsv(
   const { updatedCsv, changed, columnName, updatedRows } = applyCopyColumnToCsv(
     decoded.text,
     copyByPieceKey,
+    options,
   );
   if (!changed) {
     return { ok: true, changed: false, columnName, updatedRows: 0 };

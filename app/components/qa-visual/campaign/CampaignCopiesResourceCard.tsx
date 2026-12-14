@@ -14,9 +14,8 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 
 /**
- * Copies document of the campaign. Syncing reads it and links each piece to its copy block in
- * QA Visual only; writing the COPY column of the production CSV in Drive is a separate action the
- * person confirms, so nothing in Drive changes without being asked.
+ * Copies document of the campaign. Each import fills only the empty cells of the CSV's COPY
+ * column; replacing what is already written is a separate action the person confirms.
  */
 export function CampaignCopiesResourceCard({
   campaignId,
@@ -66,7 +65,7 @@ export function CampaignCopiesResourceCard({
     if (
       kind === "write" &&
       !window.confirm(
-        "Se va a escribir el texto de los copies en la columna COPY del CSV de producción en Google Drive (Drive guarda la versión anterior). ¿Continuar?",
+        "Se va a reemplazar la columna COPY del CSV de producción en Google Drive con el texto actual de los copies, también en las filas que ya tienen texto (Drive guarda la versión anterior). ¿Continuar?",
       )
     )
       return;
@@ -104,7 +103,7 @@ export function CampaignCopiesResourceCard({
             <Loader2 size={13} className="spin" />
             <span>
               {busy === "write"
-                ? "Escribiendo la columna COPY en el CSV…"
+                ? "Reescribiendo la columna COPY en el CSV…"
                 : "Sincronizando copies de la campaña…"}
             </span>
           </div>
@@ -152,11 +151,11 @@ export function CampaignCopiesResourceCard({
                 type="button"
                 className="secondary-btn"
                 onClick={() => void run("write")}
-                title="Escribe el texto de cada copy en la columna COPY del CSV de producción en Drive."
+                title="Reemplaza la columna COPY del CSV de producción en Drive con el texto actual de los copies. Cada importación ya completa sola las celdas vacías."
                 style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}
               >
                 <Upload size={12} />
-                Escribir copies en el CSV
+                Reescribir copies en el CSV
               </button>
             )}
           </div>
