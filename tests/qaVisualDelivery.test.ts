@@ -303,12 +303,13 @@ test("only the restricted roles lose the chat, the tasks and the control panel",
   assert.equal((await profile(s.regular)).canAccessQaVisual, false);
   assert.equal((await profile(s.superAdmin)).canAccessQaVisual, true);
 
-  // External with a piece role: pieces portal only, never "Mis tareas" or the chat.
+  // External with a piece role keeps brief chat and "Mis tareas" (when enabled), plus pieceRole.
   const piece = await profile(s.pieceReviewer);
   assert.ok(piece.isAuthenticated);
   assert.equal(piece.pieceRole, "pieceReview");
-  assert.equal(piece.canAccessExternalRequests, false);
-  assert.equal(piece.canUseChat, false);
+  assert.equal(piece.canAccessExternalRequests, true);
+  assert.equal(piece.canUseChat, true);
+  assert.equal(piece.canAccessControlPanel, false);
   // External without a piece role keeps "Mis tareas" and the chat as before.
   const brief = await profile(s.briefExternal);
   assert.ok(brief.isAuthenticated);
@@ -316,19 +317,17 @@ test("only the restricted roles lose the chat, the tasks and the control panel",
   assert.equal(brief.canUseChat, true);
   assert.equal(brief.canAccessControlPanel, false);
 
-  // The brief chat refuses the restricted roles in the backend, not only in the UI.
-  for (const userId of [s.delivery, s.pieceReviewer]) {
-    await assert.rejects(
-      s.as(userId).mutation(api.messaging.threads.createThread, {}),
-      /chat de briefs/,
-    );
-    await assert.rejects(
-      s.as(userId).mutation(api.messaging.chat.sendMessage, { threadId: "t", prompt: "hola" }),
-      /chat de briefs/,
-    );
-  }
-  // Everyone else passes this check (it fails later only because the thread does not exist).
-  for (const userId of [s.regular, s.noRole, s.superAdmin, s.briefExternal]) {
+  // The brief chat refuses internal delivery in the backend, not only in the UI.
+  await assert.rejects(
+    s.as(s.delivery).mutation(api.messaging.threads.createThread, {}),
+    /chat de briefs/,
+  );
+  await assert.rejects(
+    s.as(s.delivery).mutation(api.messaging.chat.sendMessage, { threadId: "t", prompt: "hola" }),
+    /chat de briefs/,
+  );
+  // Everyone else (including external piece reviewers) passes this check.
+  for (const userId of [s.regular, s.noRole, s.superAdmin, s.briefExternal, s.pieceReviewer]) {
     await s.as(userId).mutation(api.messaging.chat.sendMessage, { threadId: "t", prompt: "hola" }).then(
       () => undefined,
       (error: Error) => assert.doesNotMatch(String(error), /chat de briefs/),
@@ -343,10 +342,11 @@ test("only the restricted roles lose the chat, the tasks and the control panel",
     assert.equal(await canUseTaskWorkspace(ctx, s.delivery), false);
     assert.equal(await canUseTaskWorkspace(ctx, s.regular), true);
     assert.equal(await canUseTaskWorkspace(ctx, s.noRole), true);
+    assert.equal(await canUseTaskWorkspace(ctx, s.pieceReviewer), true);
     // External tasks of client B (board enabled).
     const external = { source: "external", clientId: s.clientB, convexStatus: "active" } as never;
-    assert.equal(await hasExternalRequestsAccess(ctx, s.pieceReviewer), false);
-    assert.equal(await canViewExternalRequest(ctx, s.pieceReviewer, external), false);
+    assert.equal(await hasExternalRequestsAccess(ctx, s.pieceReviewer), true);
+    assert.equal(await canViewExternalRequest(ctx, s.pieceReviewer, external), true);
     assert.equal(await hasExternalRequestsAccess(ctx, s.briefExternal), true);
     assert.equal(await canViewExternalRequest(ctx, s.briefExternal, external), true);
   });

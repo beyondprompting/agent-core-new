@@ -30,10 +30,9 @@ export function TopNavigation() {
     api.data.externalUserAdmin.viewerCanAccessExternalUserAdmin,
   );
   const isExternalUser = accessProfile?.kind === "external";
-  // External piece reviewers see the client's pieces instead of the chat.
+  // External users with pieceReview / pieceApproval also get the "Revisión de piezas" tab.
   const isPieceReviewer = isExternalUser && Boolean(accessProfile?.pieceRole);
-  // Restricted roles (Delivery and piece reviewers) lose the chat and the tasks. Everyone else
-  // keeps them, also while the profile is loading.
+  // Internal Delivery users lose the brief chat; everyone else (including external piece reviewers) keeps it.
   const canUseChat = accessProfile?.canUseChat !== false;
 
   const tabs = [
@@ -42,12 +41,6 @@ export function TopNavigation() {
       href: "/workspace",
       icon: MessageSquare,
       isActive: pathname === "/workspace",
-    },
-    {
-      label: "Piezas",
-      href: "/workspace/reviews",
-      icon: Images,
-      isActive: pathname.startsWith("/workspace/reviews"),
     },
     {
       label: "Panel de Control",
@@ -60,6 +53,12 @@ export function TopNavigation() {
       href: "/workspace/requests",
       icon: LayoutDashboard,
       isActive: pathname.startsWith("/workspace/requests"),
+    },
+    {
+      label: "Revisión de piezas",
+      href: "/workspace/reviews",
+      icon: Images,
+      isActive: pathname.startsWith("/workspace/reviews"),
     },
     {
       label: "Usuarios",
@@ -93,7 +92,7 @@ export function TopNavigation() {
       isActive: pathname === "/workspace/analytics",
     },
   ].filter((tab) => {
-    if (tab.href === "/workspace") return !isPieceReviewer && canUseChat;
+    if (tab.href === "/workspace") return canUseChat;
     if (tab.href === "/workspace/reviews") return isPieceReviewer;
     if (tab.href === "/workspace/qa-visual") {
       // Same switch as the route (QA_VISUAL_ENABLED), exposed by next.config.js.
