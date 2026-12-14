@@ -30,7 +30,7 @@ export function ClientCampaignList() {
             </h1>
             <span>{data.campaigns.length}</span>
           </header>
-          <p className="mb-5 -mt-2 text-sm text-muted-foreground">
+          <p className="qa-home-subtitle">
             {data.campaigns.length > 0
               ? "Seleccioná una campaña para revisar, comentar y aprobar sus piezas."
               : "Cuando la agencia te envíe piezas para revisar, las vas a ver acá."}
