@@ -92,10 +92,22 @@ export function CampaignLinkStep({
               </span>
             </div>
           </li>
+          <li>
+            <span className="qc-guide-icon">
+              <FileText size={15} aria-hidden />
+            </span>
+            <div>
+              <b>COPIES · opcional</b>
+              <span>
+                El documento de copies (.docx). Sus textos se cargan en la
+                columna COPY del CSV.
+              </span>
+            </div>
+          </li>
         </ol>
         <p>
           Si las carpetas tienen otros nombres, en el paso siguiente podés
-          elegir cada una. Nada se modifica en Drive sin que lo pidas.
+          elegir cada una. La matriz del cliente nunca se modifica.
         </p>
       </aside>
     </div>
