@@ -9,7 +9,12 @@ type ClientCopyItem = {
 };
 
 /** Displays the piece's copy in the client review detail panel (read-only). */
-export function ClientPieceCopy({ items }: { items: ClientCopyItem[] }) {
+export function ClientPieceCopy({
+  items = [],
+}: {
+  /** Optional: a backend deployed before this field existed sends no copy. */
+  items?: ClientCopyItem[];
+}) {
   const [copied, setCopied] = useState(false);
 
   if (!items.length) return null;
