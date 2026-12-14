@@ -434,6 +434,14 @@ export const purgeBatch = internalMutation({
       for (const pc of pieceCopies) await ctx.db.delete(pc._id);
       return reschedule();
     }
+    const deliveryNotifications = await ctx.db
+      .query("qaVisualDeliveryNotifications")
+      .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
+      .take(remaining);
+    if (deliveryNotifications.length > 0) {
+      for (const dn of deliveryNotifications) await ctx.db.delete(dn._id);
+      return reschedule();
+    }
 
     // 8. Rule sets & legacy asset versions
     const ruleSets = await ctx.db

@@ -50,6 +50,14 @@ const inTab = (state: ClientState, tab: Tab) =>
 export function ClientReview({ campaignId }: { campaignId: string }) {
   const id = campaignId as Id<"qaVisualCampaigns">;
   const data = useQuery(api.qaVisual.clientPortal.gallery, { campaignId: id });
+  const markDeliveryRead = useMutation(
+    api.qaVisual.deliveryNotifications.markReadForCampaign,
+  );
+  useEffect(() => {
+    if (data?.mode === "client") {
+      void markDeliveryRead({ campaignId: id });
+    }
+  }, [data?.mode, id, markDeliveryRead]);
   // Checkbox filters: states add up; «Con comentarios» and «Nuevas versiones» narrow the result.
   const [states, setStates] = useState<Tab[]>(["pending"]);
   const [withComments, setWithComments] = useState(false);

@@ -3,6 +3,7 @@ import type { Doc } from "../_generated/dataModel";
 import { mutation, query, type QueryCtx } from "../_generated/server";
 import { campaignInScope, clientInScope, requireCampaign } from "./access";
 import { assignedToCampaignClient, assignmentCoversCampaign, externalPieceRoleOf } from "./clientAccess";
+import { enqueueDeliveryNotifications } from "./deliveryNotifications";
 import {
   BRIEF_FIELDS,
   buildClientBrief,
@@ -293,10 +294,11 @@ export const publishDelivery = mutation({
       .withIndex("by_campaign_number", (q) => q.eq("campaignId", campaign._id))
       .order("desc")
       .first();
+    const roundNumber = (last?.number ?? 0) + 1;
     const publishedAt = Date.now();
     const deliveryId = await ctx.db.insert("qaVisualDeliveries", {
       campaignId: campaign._id,
-      number: (last?.number ?? 0) + 1,
+      number: roundNumber,
       status: "published",
       ...(message ? { message } : {}),
       createdBy: user,
@@ -361,6 +363,14 @@ export const publishDelivery = mutation({
         publishedAt,
       });
     }
+    await enqueueDeliveryNotifications(ctx, {
+      campaign,
+      deliveryId,
+      roundNumber,
+      pieceCount: ids.length,
+      message,
+      publishedAt,
+    });
     return deliveryId;
   },
 });

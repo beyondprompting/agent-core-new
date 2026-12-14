@@ -728,4 +728,33 @@ export const qaVisualTables = {
   })
     .index("by_campaign", ["campaignId"])
     .index("by_campaign_piece", ["campaignId", "pieceKey"]),
+  qaVisualDeliveryNotifications: defineTable({
+    userId: v.id("users"),
+    campaignId: v.id("qaVisualCampaigns"),
+    deliveryId: v.id("qaVisualDeliveries"),
+    roundNumber: v.number(),
+    pieceCount: v.number(),
+    message: v.optional(v.string()),
+    read: v.boolean(),
+    createdAt: v.number(),
+    emailState: v.union(
+      v.literal("pending"),
+      v.literal("sending"),
+      v.literal("sent"),
+      v.literal("failed"),
+      v.literal("cancelled"),
+    ),
+    attempts: v.number(),
+    firstAttemptAt: v.optional(v.number()),
+    nextAttemptAt: v.number(),
+    resendId: v.optional(v.string()),
+    emailSentAt: v.optional(v.number()),
+    emailError: v.optional(v.string()),
+    emailPayload: v.optional(v.string()),
+  })
+    .index("by_user_read", ["userId", "read"])
+    .index("by_user_created", ["userId", "createdAt"])
+    .index("by_email_due", ["emailState", "nextAttemptAt"])
+    .index("by_campaign", ["campaignId"])
+    .index("by_delivery_user", ["deliveryId", "userId"]),
 };
