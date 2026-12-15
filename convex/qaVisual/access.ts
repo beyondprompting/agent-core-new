@@ -18,9 +18,10 @@ const brandKey = (clientId: Id<"corClients">, brandId: Id<"clientBrands">) =>
   `${clientId}:${brandId}`;
 
 /**
- * QA Visual users: internal `super_admin` (every campaign) and internal `delivery` (only the
- * campaigns of its clients). Throws for everyone else. Functions that work on a campaign must
- * use `qaCampaign`, `requireCampaign` or `requireVersion`, which also check the scope.
+ * QA Visual users: internal `super_admin` and `admin` (every campaign) and internal `delivery`
+ * (only the campaigns of its clients). Throws for everyone else. Functions that work on a
+ * campaign must use `qaCampaign`, `requireCampaign` or `requireVersion`, which also check the
+ * scope.
  */
 export async function requireQaViewer(ctx: QueryCtx): Promise<QaViewer> {
   const userId = await getAuthUserId(ctx);
@@ -31,7 +32,9 @@ export async function requireQaViewer(ctx: QueryCtx): Promise<QaViewer> {
     .unique();
   const platformRole = role?.platformRole;
   if (
-    (platformRole !== "super_admin" && platformRole !== "delivery") ||
+    (platformRole !== "super_admin" &&
+      platformRole !== "admin" &&
+      platformRole !== "delivery") ||
     (await isExternalRoleTarget(ctx, userId))
   ) {
     throw new Error("Acceso denegado");
@@ -39,6 +42,7 @@ export async function requireQaViewer(ctx: QueryCtx): Promise<QaViewer> {
   if (platformRole === "super_admin") return { userId, scope: null };
   // A deactivated internal user keeps its assignments but loses access, as in the tasks.
   if (!(await isInternalUserActive(ctx, userId))) throw new Error("Acceso denegado");
+  if (platformRole === "admin") return { userId, scope: null };
   const assignments = await ctx.db
     .query("clientUserAssignments")
     .withIndex("by_user", (q) => q.eq("userId", userId))

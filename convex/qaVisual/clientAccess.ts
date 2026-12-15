@@ -28,7 +28,9 @@ async function qaPreviewViewer(ctx: QueryCtx, userId: Id<"users">): Promise<QaVi
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .unique();
   if (
-    (role?.platformRole !== "super_admin" && role?.platformRole !== "delivery") ||
+    (role?.platformRole !== "super_admin" &&
+      role?.platformRole !== "admin" &&
+      role?.platformRole !== "delivery") ||
     (await isExternalRoleTarget(ctx, userId))
   )
     return null;

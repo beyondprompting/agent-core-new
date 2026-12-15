@@ -31,7 +31,10 @@ export const viewerAccessProfile = query({
     // Delivery: internal role that only works in QA Visual (campaigns of its clients).
     const isDelivery = internal && role?.platformRole === "delivery";
     const canAccessQaVisual =
-      internal && (role?.platformRole === "super_admin" || isDelivery);
+      internal &&
+      (role?.platformRole === "super_admin" ||
+        role?.platformRole === "admin" ||
+        isDelivery);
     // Only the two restricted roles lose the brief chat and the tasks; everyone else keeps them.
     const canUseChat = await canUseTaskWorkspace(ctx, userId);
     return {

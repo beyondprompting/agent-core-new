@@ -180,6 +180,21 @@ test("a campaign of another client behaves as a missing one for every kind of fu
   // super_admin keeps access to everything, including campaigns without a client.
   assert.ok(await s.as(s.superAdmin).query(internal.qaVisual.campaigns.getActive, { campaignId: s.cLegacy }));
   assert.ok(await s.as(s.superAdmin).query(internal.qaVisual.campaigns.getActive, { campaignId: s.cB }));
+  // admin also has full QA Visual access to every campaign.
+  const adminUser = await s.t.run(async (ctx) => {
+    const id = await ctx.db.insert("users", { email: "admin@agency.test", name: "Admin" });
+    await ctx.db.insert("userAccessProfiles", {
+      userId: id,
+      platformRole: "admin",
+      updatedAt: Date.now(),
+      updatedBy: s.superAdmin,
+    });
+    return id;
+  });
+  const adminAccess = await s.as(adminUser).query(api.data.userAccess.viewerAccessProfile, {});
+  assert.equal(adminAccess.isAuthenticated && adminAccess.canAccessQaVisual, true);
+  assert.ok(await s.as(adminUser).query(internal.qaVisual.campaigns.getActive, { campaignId: s.cLegacy }));
+  assert.ok(await s.as(adminUser).query(internal.qaVisual.campaigns.getActive, { campaignId: s.cB }));
 });
 
 test("a new campaign needs a client the user can access, and a brand when only brands are assigned", async () => {
