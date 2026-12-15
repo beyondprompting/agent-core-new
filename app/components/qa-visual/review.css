@@ -476,3 +476,9 @@ html.dark .qa-visual .workspace,.dark .qa-visual .workspace{--client:#72d2da;--c
    cutting the last one; on narrower panels they still scroll sideways. */
 .qa-visual .panel-tabs.right-tabs{gap:6px;padding:0 10px;justify-content:space-between}
 .qa-visual .panel-tabs.right-tabs button{font-size:11px}
+
+/* Video thumbnail play badge and clickable finding timestamps */
+.qa-visual .qa-video-thumb-badge{position:absolute;right:4px;top:4px;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;background:#0b1020b8;color:#fff;pointer-events:none}
+.qa-visual .comment-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.qa-visual .qa-timestamp-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums;background:var(--primary-soft);color:var(--primary-color);border:0;cursor:pointer;transition:filter .15s}
+.qa-visual .qa-timestamp-pill:hover{filter:brightness(.94)}

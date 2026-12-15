@@ -1,5 +1,6 @@
 import type { Piece } from "./review-model";
 import type { QaInventory } from "./source";
+import { mediaKindOf } from "@/convex/qaVisual/model/media";
 
 const label = (value: string) =>
   value
@@ -88,6 +89,7 @@ export function toReviewPieces(
       productionLinked: Boolean(record),
       mapping: file.mappingStatus,
       unresolvedDuplicate: file.unresolvedDuplicate,
+      mediaKind: mediaKindOf(file.name, file.mimeType),
     };
   });
 }

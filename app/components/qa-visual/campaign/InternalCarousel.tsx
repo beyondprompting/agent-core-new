@@ -87,9 +87,23 @@ export function InternalCarousel({
           }}
         >
           {piece.image ? (
-            <img src={piece.image} alt={piece.name} draggable={false} />
+            piece.mediaKind === "video" ? (
+              <video
+                key={piece.image}
+                src={piece.image}
+                poster={piece.thumbnail}
+                controls
+                playsInline
+                preload="metadata"
+                style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }}
+              />
+            ) : (
+              <img src={piece.image} alt={piece.name} draggable={false} />
+            )
           ) : (
-            <span className="qa-carousel-wait">{piece.imageError ?? "Preparando imagen…"}</span>
+            <span className="qa-carousel-wait">
+              {piece.imageError ?? (piece.mediaKind === "video" ? "Preparando video…" : "Preparando imagen…")}
+            </span>
           )}
           {piece.image &&
             markers.map((c) => {

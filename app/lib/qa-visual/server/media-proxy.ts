@@ -33,6 +33,10 @@ export async function proxyQaMedia(request: Request) {
     };
     const tag = upstream.headers.get("ETag");
     if (tag) headers.ETag = tag;
+    for (const h of ["Accept-Ranges", "Content-Range", "Content-Length"]) {
+      const value = upstream.headers.get(h);
+      if (value) headers[h] = value;
+    }
     return new Response(upstream.ok ? upstream.body : null, {
       status: upstream.status,
       headers,

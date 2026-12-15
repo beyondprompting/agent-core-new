@@ -6,6 +6,7 @@ import { internalMutation, internalQuery, type MutationCtx } from "../_generated
 import { analysisPool, PER_RUN_SLOTS } from "./analysisPool";
 import { readImport } from "./importRead";
 import { nextAttempt, terminalMessage, type Provider } from "./model/retryPolicy";
+import { isVideoFileName } from "./model/media";
 import { reviewResult } from "./model/verdict";
 import { structuredRequirements } from "./model/contracts";
 import { provider as providerValidator } from "./validators";
@@ -177,11 +178,19 @@ export const onAttemptComplete = internalMutation({
     const history = attempts
       .filter((a) => a.code !== "image_busy")
       .map((a) => ({ provider: a.provider, code: a.code }));
-    let next = nextAttempt(history, value?.kind === "provider" ? value.retryAfterMs : undefined);
+    // Videos only run on Gemini (OpenAI does not accept video inputs).
+    const allowFallback = !isVideoFileName(review.input.name);
+    let next = nextAttempt(
+      history,
+      value?.kind === "provider" ? value.retryAfterMs : undefined,
+      allowFallback,
+    );
     // A non-retryable provider error never repeats the same provider: it goes to the fallback.
     if (value?.kind === "provider" && !value.retryable && next?.provider === attempt.provider)
       next =
-        attempt.provider === "gemini" && !history.some((a) => a.provider === "openai")
+        allowFallback &&
+        attempt.provider === "gemini" &&
+        !history.some((a) => a.provider === "openai")
           ? { provider: "openai", delayMs: 0 }
           : null;
     if (!next)

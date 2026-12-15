@@ -11,8 +11,10 @@ import {
   downloadDriveFile,
   imageLimit,
   matrixLimit,
+  videoLimit,
   type DriveFile,
 } from "./driveClient";
+import { isVideoMime } from "./model/media";
 
 export function toQaFile(file: DriveFile): QaFile {
   return {
@@ -33,6 +35,20 @@ export function imageMime(file: DriveFile) {
     /\.jpe?g$/i.test(file.name)
   )
     return "image/jpeg";
+  if (file.mimeType === "image/gif" && /\.gif$/i.test(file.name))
+    return "image/gif";
+  if (
+    (file.mimeType === "video/mp4" || file.mimeType === "application/mp4") &&
+    /\.mp4$/i.test(file.name)
+  )
+    return "video/mp4";
+  if (
+    (file.mimeType === "video/quicktime" || file.mimeType === "video/mov") &&
+    /\.mov$/i.test(file.name)
+  )
+    return "video/quicktime";
+  if (file.mimeType === "video/webm" && /\.webm$/i.test(file.name))
+    return "video/webm";
   return null;
 }
 
@@ -133,8 +149,9 @@ export const pieceImages = (files: DriveFile[]): MappingImage[] => {
     seen.add(key);
     unique.push({
       name: file.name,
-      width: file.imageMediaMetadata?.width,
-      height: file.imageMediaMetadata?.height,
+      width: file.imageMediaMetadata?.width ?? file.videoMediaMetadata?.width,
+      height:
+        file.imageMediaMetadata?.height ?? file.videoMediaMetadata?.height,
     });
   }
   return unique;
@@ -188,18 +205,20 @@ export async function deploymentPieces(files: DriveFile[]) {
     throw new DriveFolderError("La campaña supera el límite de 1000 piezas.");
   for (const file of images) {
     if (!file.version) continue;
+    const mime = imageMime(file);
+    const limit = isVideoMime(mime) ? videoLimit : imageLimit;
     const contentHashValue =
       file.md5Checksum ??
-      (Number(file.size) > imageLimit
+      (Number(file.size) > limit
         ? `oversized:${file.id}:${file.version}`
         : undefined) ??
       createHash("sha256")
-        .update(await downloadDriveFile(file, imageLimit))
+        .update(await downloadDriveFile(file, limit))
         .digest("hex");
     pieces.push({
       ...toQaFile(file),
       createdAt: Date.parse(file.createdTime ?? "") || 0,
-      mimeType: file.mimeType,
+      mimeType: mime ?? file.mimeType,
       driveId: file.id,
       driveVersion: file.version,
       contentHash: contentHashValue,

@@ -89,7 +89,15 @@ export function ReviewCanvas({
               width: `min(100cqw, calc(100cqh * ${ratio}))`,
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom / 100})`,
             }}
-            onPointerDown={onPointerDown}
+            onPointerDown={(e) => {
+              if (
+                piece.mediaKind === "video" &&
+                tool === "select" &&
+                (e.target as HTMLElement).tagName === "VIDEO"
+              )
+                return;
+              onPointerDown(e);
+            }}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}

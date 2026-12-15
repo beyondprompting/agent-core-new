@@ -27,7 +27,9 @@ export async function ensureImageCopies(
       const image = await prepareDriveImage(folderId, id, version, contentHash);
       const thumbnailId = await ctx.storage.store(new Blob([image.thumbnail], { type: "image/webp" }));
       uploaded.push(thumbnailId);
-      const analysisId = await ctx.storage.store(new Blob([image.bytes], { type: "image/jpeg" }));
+      const analysisId = await ctx.storage.store(
+        new Blob([image.bytes], { type: image.analysisMime ?? "image/jpeg" }),
+      );
       uploaded.push(analysisId);
       const previewId = await ctx.storage.store(new Blob([image.preview], { type: "image/webp" }));
       uploaded.push(previewId);

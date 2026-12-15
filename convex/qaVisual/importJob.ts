@@ -273,7 +273,7 @@ export const run = internalAction({
           const deployment = await collectDeploymentTree(deploymentFolderId);
           ignoredFiles = deployment.ignored.map(({ file, path }) => ({
             name: path ? `${path} / ${file.name}` : file.name,
-            reason: "Solo se analizan PNG y JPEG.",
+            reason: "Solo se analizan PNG, JPEG, GIF, MP4, MOV y WebM.",
           }));
           inventory = {
             campaignName: begun.campaign.driveFolderName ?? begun.campaign.name,

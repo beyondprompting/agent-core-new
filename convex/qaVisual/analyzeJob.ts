@@ -41,10 +41,10 @@ export const attempt = internalAction({
           kind: "image",
           retryable: !/supera el tamaño|compatible|cambió o ya no está/i.test(message),
           message: /cambió o ya no está/i.test(message)
-            ? "La imagen cambió o ya no está en DESPLIEGUE. Actualizá desde Drive."
+            ? "La pieza cambió o ya no está en DESPLIEGUE. Actualizá desde Drive."
             : /supera el tamaño|compatible/i.test(message)
-              ? "La imagen supera el tamaño admitido o no es un PNG/JPEG válido."
-              : "No se pudo preparar la imagen.",
+              ? "La pieza supera el tamaño admitido o no es un archivo compatible (PNG, JPEG, GIF, MP4, MOV o WebM)."
+              : "No se pudo preparar la pieza.",
         };
       }
     }

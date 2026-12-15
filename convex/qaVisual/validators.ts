@@ -55,6 +55,7 @@ export const finding = v.object({
   region: v.optional(region),
   visibleAnchor: v.optional(v.string()),
   locationStatus: v.optional(locationStatus),
+  timestampSec: v.optional(v.number()),
 });
 export const rule = v.object({
   id: v.string(),
@@ -153,6 +154,8 @@ export const snapshot = v.object({
   width: v.number(),
   height: v.number(),
   format: v.string(),
+  mediaType: v.optional(v.string()),
+  durationSec: v.optional(v.number()),
 });
 
 export const sourceKind = v.union(

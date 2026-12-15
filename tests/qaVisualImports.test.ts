@@ -960,7 +960,7 @@ test("transient Drive failures retry, missing CSV is permanent and an empty inve
   await s.db.action(internal.qaVisual.importJob.run, { importId: request });
   assert.equal((await viewer(s))!.snapshotId, initial.snapshotId);
   drive.listings.deployment = [
-    { id: "video", name: "video.mp4", mimeType: "video/mp4", version: "1" },
+    { id: "doc", name: "brief.pdf", mimeType: "application/pdf", version: "1" },
   ];
   const empty = await importNow(s);
   assert.equal(empty.pieces.length, 0);

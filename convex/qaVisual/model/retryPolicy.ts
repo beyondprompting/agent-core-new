@@ -15,6 +15,7 @@ const SWITCH_ONLY = new Set(["http_401", "http_403", "http_404", "safety_blocked
 export function nextAttempt(
   attempts: AttemptRecord[],
   retryAfterMs?: number,
+  allowFallback = true,
 ): { provider: Provider; delayMs: number } | null {
   const last = attempts.at(-1);
   if (!last) return { provider: "gemini", delayMs: 0 };
@@ -30,7 +31,7 @@ export function nextAttempt(
         : 2_000 * 2 ** (sameUsed - 1);
     return { provider: last.provider, delayMs };
   }
-  if (last.provider === "gemini" && used("openai") < MAX_ATTEMPTS.openai)
+  if (allowFallback && last.provider === "gemini" && used("openai") < MAX_ATTEMPTS.openai)
     return { provider: "openai", delayMs: 0 };
   return null;
 }

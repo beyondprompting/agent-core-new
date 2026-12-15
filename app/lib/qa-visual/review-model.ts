@@ -35,6 +35,7 @@ export type Piece = {
   /** §5.5: pieces not linked to the CSV and the matrix, or excluded, are not analyzed. */
   mapping?: import("../../../convex/qaVisual/model/mappingStatus").MappingStatus;
   unresolvedDuplicate?: boolean;
+  mediaKind?: import("../../../convex/qaVisual/model/media").MediaKind;
   clientRequirements?: ClientRequirement[];
   platform?: string;
   extension?: string;
@@ -68,6 +69,7 @@ export type Comment = {
   time: string;
   body: string;
   severity?: "warning" | "blocking" | "success";
+  timestampSec?: number;
   historical?: boolean;
   threadId?: import("../../../convex/_generated/dataModel").Id<"qaVisualThreads">;
   finding?: {

@@ -40,7 +40,17 @@ const boxSchema = z
   );
 export const reviewControlOutputSchema = reviewControlSchema
   .omit({ region: true })
-  .extend({ box_2d: boxSchema });
+  .extend({
+    box_2d: boxSchema,
+    timestampSec: z
+      .number()
+      .min(0)
+      .nullable()
+      .optional()
+      .describe(
+        "Solo para videos o animaciones: segundo aproximado (>= 0) donde aparece el hallazgo o elemento citado; null para imágenes estáticas o ausencias totales.",
+      ),
+  });
 export const commentLocationOutputSchema = commentLocationSchema
   .omit({ region: true })
   .extend({ box_2d: boxSchema });

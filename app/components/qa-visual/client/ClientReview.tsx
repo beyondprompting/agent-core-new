@@ -196,6 +196,7 @@ export function ClientReview({ campaignId }: { campaignId: string }) {
             height: item.image?.height,
             badge: (
               <span className={`qa-version-badge ${item.isNew ? "new" : ""}`}>
+                {item.mediaKind === "video" ? "Video · " : item.mediaKind === "gif" ? "GIF · " : ""}
                 V{item.clientVersion}
                 {item.isNew ? " · Nueva versión" : ""}
               </span>
@@ -401,12 +402,24 @@ function ClientCarousel({
               });
           }}
         >
-          <img
-            key={viewing}
-            src={media({ item: viewing, variant: "analysis" })}
-            alt={data?.item.title ?? ""}
-            draggable={false}
-          />
+          {data?.item.mediaKind === "video" ? (
+            <video
+              key={viewing}
+              src={media({ item: viewing, variant: "analysis" })}
+              poster={media({ item: viewing, variant: "preview" })}
+              controls
+              playsInline
+              preload="metadata"
+              style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }}
+            />
+          ) : (
+            <img
+              key={viewing}
+              src={media({ item: viewing, variant: "analysis" })}
+              alt={data?.item.title ?? ""}
+              draggable={false}
+            />
+          )}
           {pins.map((p) =>
             p.anchor.kind === "rect" ? (
               <span key={p.id} className="qa-mark-rect" style={box(p.anchor)}>

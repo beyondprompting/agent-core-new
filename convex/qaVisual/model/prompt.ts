@@ -37,6 +37,13 @@ export const spellingPrompt = [
   "Para spelling: si no hay errores confirmados devolvé pass. Si hay errores devolvé fail, enumerá en missingElements TODOS los errores confirmados con el formato «texto escrito → corrección» con dos textos realmente distintos (nunca «A → A»), transcribí en visibleText la frase del primer error, ubicá ese texto en visibleAnchor y box_2d, y resumí los errores en observed en 1 o 2 oraciones breves y directas (sin dudar ni repetir la frase). Si la pieza no tiene texto, usá evidenceStatus absent: para este control no es un fail.",
 ].join("\n\n");
 
+/** Added only when analyzing a video or animated GIF so the model reports timestamps. */
+export const videoReviewPrompt = [
+  "Esta pieza es un video o animación (GIF). Revisá TODOS los fotogramas de principio a fin (y también el audio o textos en pantalla si aparecen en distintos momentos) antes de concluir que un elemento está ausente.",
+  "Para cada hallazgo con outcome fail o unverifiable que ocurra en un momento concreto del video o animación, devolvé timestampSec con el segundo aproximado donde se ve o aparece el error (número >= 0, por ejemplo 4 o 12.5). Si el elemento falta durante todo el video, devolvé null en timestampSec.",
+  "Cuando informes timestampSec, mencioná también el segundo en observed de forma natural (por ejemplo: «En el segundo 0:04 el precio dice $5,99 en lugar de $6,99.»).",
+].join("\n\n");
+
 /**
  * Instructions typed by the QA team for a campaign. Unlike requirements, images or comments,
  * they come from an authorized person and must be obeyed.

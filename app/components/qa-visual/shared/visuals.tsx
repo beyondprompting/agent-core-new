@@ -1,5 +1,5 @@
-import { useId, useState } from "react";
-import { ImageIcon, RotateCcw } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ImageIcon, Play, RotateCcw } from "lucide-react";
 import type { Piece } from "@/app/lib/qa-visual/review-model";
 
 export function Avatar({
@@ -72,7 +72,23 @@ export function Artwork({
   retryingImage?: boolean;
 }) {
   const [failedImage, setFailedImage] = useState<string>();
+  const videoRef = useRef<HTMLVideoElement>(null);
   const src = thumbnail ? piece.thumbnail : piece.image;
+  const isVideo = piece.mediaKind === "video";
+
+  useEffect(() => {
+    if (thumbnail || !isVideo) return;
+    function onSeek(event: Event) {
+      const seconds = (event as CustomEvent<{ seconds?: number }>).detail?.seconds;
+      const el = videoRef.current;
+      if (!el || typeof seconds !== "number" || !Number.isFinite(seconds)) return;
+      el.currentTime = Math.max(0, seconds);
+      el.pause();
+    }
+    window.addEventListener("qa-visual:seek-video", onSeek);
+    return () => window.removeEventListener("qa-visual:seek-video", onSeek);
+  }, [thumbnail, isVideo]);
+
   return (
     <div
       className={`artwork ${piece.height > piece.width ? "artwork-story" : ""}`}
@@ -106,27 +122,60 @@ export function Artwork({
                 </button>
               )}
             </span>
+          ) : isVideo ? (
+            "Preparando video…"
           ) : (
             "Preparando imagen…"
           )}
         </span>
       ) : failedImage === src ? (
-        <span className="artwork-unavailable">Imagen no disponible</span>
-      ) : (
-        <img
+        <span className="artwork-unavailable">
+          {isVideo ? "Video no disponible" : "Imagen no disponible"}
+        </span>
+      ) : !thumbnail && isVideo ? (
+        <video
+          ref={videoRef}
+          src={src}
+          poster={piece.thumbnail}
+          controls
+          playsInline
+          preload="metadata"
           onError={() => setFailedImage(src)}
-          onLoad={({ currentTarget }) =>
+          onLoadedMetadata={({ currentTarget }) =>
             onDimensions?.(
-              currentTarget.naturalWidth,
-              currentTarget.naturalHeight,
+              currentTarget.videoWidth,
+              currentTarget.videoHeight,
             )
           }
-          src={src}
-          alt={piece.name}
-          draggable={false}
-          loading={eager ? "eager" : "lazy"}
-          decoding="async"
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "contain",
+            background: "#000",
+          }}
         />
+      ) : (
+        <>
+          <img
+            onError={() => setFailedImage(src)}
+            onLoad={({ currentTarget }) =>
+              onDimensions?.(
+                currentTarget.naturalWidth,
+                currentTarget.naturalHeight,
+              )
+            }
+            src={src}
+            alt={piece.name}
+            draggable={false}
+            loading={eager ? "eager" : "lazy"}
+            decoding="async"
+          />
+          {thumbnail && isVideo && (
+            <span className="qa-video-thumb-badge" aria-hidden="true">
+              <Play size={10} fill="currentColor" />
+            </span>
+          )}
+        </>
       )}
     </div>
   );

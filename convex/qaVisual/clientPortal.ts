@@ -12,6 +12,7 @@ import {
   requireClientWriter,
 } from "./clientAccess";
 import { anchor, validateAnchor } from "./model/collaboration";
+import { mediaKindOf } from "./model/media";
 import { pieceKey } from "./model/normalize";
 import { imageVariant, variantStorage, versionCopy } from "./imageCopies";
 
@@ -27,6 +28,11 @@ const clientState = v.union(
   v.literal("approved"),
 );
 const mode = v.union(v.literal("client"), v.literal("preview"));
+const mediaKind = v.union(
+  v.literal("image"),
+  v.literal("gif"),
+  v.literal("video"),
+);
 const counts = v.object({
   total: v.number(),
   approved: v.number(),
@@ -184,6 +190,7 @@ export const gallery = query({
         id: v.id("qaVisualDeliveryItems"),
         title: v.string(),
         format: v.string(),
+        mediaKind,
         clientVersion: v.number(),
         state: clientState,
         isNew: v.boolean(),
@@ -233,10 +240,12 @@ export const gallery = query({
                 );
               }),
           );
+          const version = await ctx.db.get(item.pieceVersionId);
           return {
             id: item._id,
             title: item.brief.title,
             format: item.brief.format,
+            mediaKind: version ? mediaKindOf(version.fileName) : ("image" as const),
             clientVersion: item.clientVersion,
             state: item.clientState,
             isNew:
@@ -335,6 +344,7 @@ export const piece = query({
       id: v.id("qaVisualDeliveryItems"),
       title: v.string(),
       format: v.string(),
+      mediaKind,
       clientVersion: v.number(),
       state: clientState,
       deliveryNumber: v.number(),
@@ -385,7 +395,10 @@ export const piece = query({
         })
       : [];
     const decision = item.currentDecisionId ? await ctx.db.get(item.currentDecisionId) : null;
-    const copy = await pieceCopyForClient(ctx, campaign._id, item.pieceVersionId);
+    const [copy, version] = await Promise.all([
+      pieceCopyForClient(ctx, campaign._id, item.pieceVersionId),
+      ctx.db.get(item.pieceVersionId),
+    ]);
     return {
       mode: access.mode,
       canApprove: access.canApprove && item.status === "active",
@@ -397,6 +410,7 @@ export const piece = query({
         id: item._id,
         title: item.brief.title,
         format: item.brief.format,
+        mediaKind: version ? mediaKindOf(version.fileName) : ("image" as const),
         clientVersion: item.clientVersion,
         state: item.clientState,
         deliveryNumber: delivery?.number ?? 0,

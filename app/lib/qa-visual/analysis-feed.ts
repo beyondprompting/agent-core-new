@@ -33,6 +33,7 @@ type AnalysisRow = {
     causeIssueId?: string;
     region?: { x: number; y: number; width: number; height: number };
     locationStatus?: string;
+    timestampSec?: number;
   }[];
 };
 export function buildAnalysisFeed(reviews: (AnalysisRow | null)[]): ReviewFeed {
@@ -115,6 +116,9 @@ export function buildAnalysisFeed(reviews: (AnalysisRow | null)[]): ReviewFeed {
           ? { finding: { reviewId: row.resultId, ruleId: finding.ruleId } }
           : {}),
         ...(finding.outcome === "fail" ? { severity: finding.severity } : {}),
+        ...(finding.timestampSec !== undefined
+          ? { timestampSec: finding.timestampSec }
+          : {}),
         ...(region
           ? {
               region,

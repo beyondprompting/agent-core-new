@@ -6,7 +6,7 @@ import { normalize } from "./model/normalize";
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const driveUrl = "https://www.googleapis.com/drive/v3/files";
 const fields =
-  "id,name,mimeType,size,createdTime,modifiedTime,version,md5Checksum,parents,trashed,capabilities(canListChildren,canAddChildren,canEdit),shortcutDetails(targetId,targetMimeType),imageMediaMetadata(width,height)";
+  "id,name,mimeType,size,createdTime,modifiedTime,version,md5Checksum,parents,trashed,capabilities(canListChildren,canAddChildren,canEdit),shortcutDetails(targetId,targetMimeType),imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis),thumbnailLink";
 export const folderMime = "application/vnd.google-apps.folder";
 export const googleDocMime = "application/vnd.google-apps.document";
 export const docxMime =
@@ -23,6 +23,7 @@ export const campaignFolderNames: Record<CampaignFolder, readonly string[]> = {
 export const matrixLimit = 15 * 1024 * 1024;
 export const csvLimit = 2 * 1024 * 1024;
 export const imageLimit = 20 * 1024 * 1024;
+export const videoLimit = 100 * 1024 * 1024;
 
 export type DriveFile = {
   id: string;
@@ -42,6 +43,12 @@ export type DriveFile = {
   };
   shortcutDetails?: { targetId: string; targetMimeType: string };
   imageMediaMetadata?: { width?: number; height?: number };
+  videoMediaMetadata?: {
+    width?: number;
+    height?: number;
+    durationMillis?: string;
+  };
+  thumbnailLink?: string;
 };
 type ServiceAccount = { client_email: string; private_key: string };
 

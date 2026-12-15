@@ -2,8 +2,9 @@
 
 import { v } from "convex/values";
 import { internalAction } from "../_generated/server";
-import { driveContentUrl, driveToken, getDriveFile, imageLimit, isCampaignFolder, isInsideFolder } from "./driveClient";
+import { driveContentUrl, driveToken, getDriveFile, imageLimit, isCampaignFolder, isInsideFolder, videoLimit } from "./driveClient";
 import { imageMime } from "./driveSource.node";
+import { isVideoMime } from "./model/media";
 
 export const authorizeMedia = internalAction({
   args: {
@@ -40,7 +41,8 @@ export const authorizeMedia = internalAction({
 
     const mime = imageMime(file);
     const size = Number(file.size);
-    if (!mime || !Number.isSafeInteger(size) || size <= 0 || size > imageLimit) return null;
+    const limit = isVideoMime(mime) ? videoLimit : imageLimit;
+    if (!mime || !Number.isSafeInteger(size) || size <= 0 || size > limit) return null;
     return { url: driveContentUrl(file.id), token: await driveToken(), mime, size };
   },
 });

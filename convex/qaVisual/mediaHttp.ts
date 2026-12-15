@@ -54,7 +54,7 @@ const immutable = {
 const isVariant = (value: string | null): value is ImageVariant =>
   value === "thumbnail" || value === "preview" || value === "analysis";
 
-/** Immutable stored image: the storage ID is the ETag, so a revisit can answer 304. */
+/** Immutable stored media: ETag for 304, plus HTTP Range (206) so videos stream and seek smoothly. */
 async function storedImage(
   ctx: ActionCtx,
   request: Request,
@@ -65,12 +65,41 @@ async function storedImage(
   const etag = `"${storageId}"`;
   if (request.headers.get("If-None-Match") === etag)
     return new Response(null, { status: 304, headers: { ...immutable, ETag: etag } });
-  const image = await ctx.storage.get(storageId);
-  return image
-    ? new Response(image, {
-        headers: { ...immutable, ETag: etag, "Content-Type": variantMime(variant) },
-      })
-    : new Response(null, { status: 404, headers });
+  const blob = await ctx.storage.get(storageId);
+  if (!blob) return new Response(null, { status: 404, headers });
+  const contentType = blob.type || variantMime(variant);
+  const rangeHeader = request.headers.get("Range");
+  if (rangeHeader && blob.size > 0) {
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+    if (match) {
+      const total = blob.size;
+      const start = match[1] ? Number(match[1]) : Math.max(0, total - Number(match[2] || 0));
+      const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && end < total) {
+        const chunk = blob.slice(start, end + 1, contentType);
+        return new Response(chunk, {
+          status: 206,
+          headers: {
+            ...immutable,
+            ETag: etag,
+            "Content-Type": contentType,
+            "Accept-Ranges": "bytes",
+            "Content-Range": `bytes ${start}-${end}/${total}`,
+            "Content-Length": String(chunk.size),
+          },
+        });
+      }
+    }
+  }
+  return new Response(blob, {
+    headers: {
+      ...immutable,
+      ETag: etag,
+      "Content-Type": contentType,
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(blob.size),
+    },
+  });
 }
 
 export const driveMedia = httpAction(async (ctx, request) => {

@@ -609,8 +609,8 @@ export async function inspectDriveFolder(
               importableCount > 1000 ? ("missing" as const) : ("ok" as const),
             title:
               importableCount > images.length
-                ? `${named("DESPLIEGUE")} · ${images.length} ${images.length === 1 ? "pieza única" : "piezas únicas"} (${importableCount} archivos PNG/JPEG)`
-                : `${named("DESPLIEGUE")} · ${images.length} ${images.length === 1 ? "imagen" : "imágenes"} PNG o JPEG`,
+                ? `${named("DESPLIEGUE")} · ${images.length} ${images.length === 1 ? "pieza única" : "piezas únicas"} (${importableCount} archivos)`
+                : `${named("DESPLIEGUE")} · ${images.length} ${images.length === 1 ? "pieza" : "piezas"} (PNG, JPEG, GIF o video)`,
             detail:
               importableCount > 1000
                 ? "Supera el límite de 1000 piezas por campaña."
@@ -657,7 +657,7 @@ export async function inspectDriveFolder(
       key: "ignored",
       status: "info",
       title: `${ignored.length} ${ignored.length === 1 ? "archivo" : "archivos"} de ${named("DESPLIEGUE")} no se analizan`,
-      detail: "Solo se revisan imágenes PNG y JPEG; otros formatos se ignoran.",
+      detail: "Solo se revisan imágenes (PNG, JPEG, GIF) y videos (MP4, MOV, WebM); otros formatos se ignoran.",
     });
   // Optional COPIES check — ALWAYS status "ok" or "info", NEVER blocks campaign creation
   if (copiesFolder.ok) {
@@ -876,7 +876,7 @@ export async function listDriveCampaign(
     folderId: root.id,
     ignoredFiles: (deployment?.ignored ?? []).map(({ file, path }) => ({
       name: path ? `${path} / ${file.name}` : file.name,
-      reason: "Solo se analizan PNG y JPEG.",
+      reason: "Solo se analizan PNG, JPEG, GIF, MP4, MOV y WebM.",
     })),
     inventory,
     matrix,

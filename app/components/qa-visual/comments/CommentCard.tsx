@@ -4,12 +4,14 @@ import {
   BookOpen,
   Check,
   CheckCheck,
+  Clock,
   MessageSquare,
 } from "lucide-react";
 import { Avatar } from "@/app/components/qa-visual/shared/visuals";
 import { AudioMessage } from "@/app/components/qa-visual/voice/AudioMessage";
 import type { Comment } from "@/app/lib/qa-visual/review-model";
 import type { ReviewSession } from "@/app/hooks/qa-visual/use-review-session";
+import { formatTimestamp } from "@/convex/qaVisual/model/media";
 
 export function CommentCard({
   comment: c,
@@ -70,14 +72,34 @@ export function CommentCard({
         )}
       </div>
       <div className="comment-body">
-        {c.severity && (
-          <span className={`finding-badge ${c.severity}`}>
-            <span />
-            {c.severity === "blocking"
-              ? "Hallazgo bloqueante"
-              : "Requiere revisión"}
-          </span>
-        )}
+        <div className="comment-badges">
+          {c.severity && (
+            <span className={`finding-badge ${c.severity}`}>
+              <span />
+              {c.severity === "blocking"
+                ? "Hallazgo bloqueante"
+                : "Requiere revisión"}
+            </span>
+          )}
+          {c.timestampSec !== undefined && (
+            <button
+              type="button"
+              className="qa-timestamp-pill"
+              title={`Ir al segundo ${formatTimestamp(c.timestampSec)}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                window.dispatchEvent(
+                  new CustomEvent("qa-visual:seek-video", {
+                    detail: { seconds: c.timestampSec },
+                  }),
+                );
+              }}
+            >
+              <Clock size={11} aria-hidden />
+              {formatTimestamp(c.timestampSec)}
+            </button>
+          )}
+        </div>
         <EditableComment
           id={first?._id}
           body={c.body}

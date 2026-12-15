@@ -142,6 +142,9 @@ export function buildPieceReview({
               source: finding.source,
               severity:
                 finding.outcome === "fail" ? finding.severity : undefined,
+              ...(finding.timestampSec !== undefined
+                ? { timestampSec: finding.timestampSec }
+                : {}),
             }
           : {}),
       };

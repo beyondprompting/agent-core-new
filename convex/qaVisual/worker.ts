@@ -31,9 +31,17 @@ import {
   SPELLING_RULE_ID,
   spellingControl,
   spellingPrompt,
+  videoReviewPrompt,
   visualReviewPrompt,
 } from "./model/prompt";
 import { requestCommentLocations } from "./commentLocalization";
+import { formatTimestamp, isGifMime, isVideoMime } from "./model/media";
+import {
+  deleteGeminiFile,
+  extractGifKeyframes,
+  shouldUseGeminiFileApi,
+  uploadVideoToGemini,
+} from "./videoAnalysis.node";
 
 const responseSchema = z.object({
   controls: z.array(
@@ -160,6 +168,18 @@ export async function analyzeReview(
 
     const config = qaModel(provider);
     const started = Date.now();
+    const mediaType =
+      snapshot.mediaType ??
+      (snapshot.format === "gif" ? "image/gif" : "image/jpeg");
+    const isVideo = isVideoMime(mediaType);
+    const isGif = isGifMime(mediaType);
+    if (isVideo && provider !== "gemini") {
+      return {
+        kind: "input",
+        message: "El análisis de videos solo está disponible con Gemini.",
+      };
+    }
+    let uploadedGeminiFile: string | undefined;
     try {
       if (!visual.length) {
         return {
@@ -173,8 +193,69 @@ export async function analyzeReview(
           },
         };
       }
-      const image = new Uint8Array(await blob.arrayBuffer());
-      const abortSignal = AbortSignal.timeout(75_000);
+      const rawBytes = new Uint8Array(await blob.arrayBuffer());
+      const abortSignal = AbortSignal.timeout(isVideo ? 150_000 : 75_000);
+
+      // Build media content parts for the model:
+      // - Static PNG/JPEG: single image part (existing behavior, 100% unchanged).
+      // - GIF: up to 6 evenly spaced JPEG keyframes with timestamps.
+      // - Video (.mp4/.mov/.webm): native Gemini video input (inline <=18MB or Files API).
+      type ContentPart =
+        | { type: "text"; text: string }
+        | { type: "image"; image: Uint8Array; mediaType: string }
+        | { type: "file"; data: Uint8Array | URL; mediaType: string };
+
+      const mediaParts: ContentPart[] = [];
+      let isAnimated = isVideo;
+      let localizationImage: Uint8Array | null = rawBytes;
+
+      if (isVideo) {
+        localizationImage = null;
+        if (shouldUseGeminiFileApi(rawBytes.byteLength)) {
+          const uploaded = await uploadVideoToGemini(
+            rawBytes,
+            mediaType,
+            input.name,
+            abortSignal,
+          );
+          uploadedGeminiFile = uploaded.name;
+          mediaParts.push({
+            type: "file",
+            data: new URL(uploaded.uri),
+            mediaType,
+          });
+        } else {
+          mediaParts.push({
+            type: "file",
+            data: rawBytes,
+            mediaType,
+          });
+        }
+      } else if (isGif) {
+        const frames = await extractGifKeyframes(rawBytes);
+        isAnimated = frames.length > 1;
+        localizationImage = frames.length === 1 ? frames[0]!.image : null;
+        for (const frame of frames) {
+          if (isAnimated) {
+            mediaParts.push({
+              type: "text",
+              text: `Fotograma en ${formatTimestamp(frame.timestampSec)} (${frame.timestampSec}s):`,
+            });
+          }
+          mediaParts.push({
+            type: "image",
+            image: frame.image,
+            mediaType: "image/jpeg",
+          });
+        }
+      } else {
+        mediaParts.push({
+          type: "image",
+          image: rawBytes,
+          mediaType: "image/jpeg",
+        });
+      }
+
       const result = await generateText({
         model: config.model,
         output: Output.object({ schema: responseSchema }),
@@ -188,6 +269,7 @@ export async function analyzeReview(
         system: [
           visualReviewPrompt,
           spellingPrompt,
+          ...(isAnimated ? [videoReviewPrompt] : []),
           ...(changeRequests.length ? [changeRequestsPrompt] : []),
           ...(instructions ? [instructionsPrompt(instructions)] : []),
         ].join("\n\n"),
@@ -204,11 +286,7 @@ export async function analyzeReview(
               ...(changeRequests.length
                 ? [{ type: "text" as const, text: JSON.stringify({ changeRequests }) }]
                 : []),
-              {
-                type: "image",
-                image,
-                mediaType: "image/jpeg",
-              },
+              ...mediaParts,
             ],
           },
         ],
@@ -217,23 +295,34 @@ export async function analyzeReview(
         changeRequests: changeRequests.length > 0,
         instructions: Boolean(instructions),
       };
-      const reviewed = result.output.controls.map(({ box_2d, ...control }) => {
-        if (control.ruleId === SPELLING_RULE_ID)
+      const reviewed = result.output.controls.map(
+        ({ box_2d, timestampSec, ...control }) => {
+          const validTs =
+            isAnimated &&
+            typeof timestampSec === "number" &&
+            Number.isFinite(timestampSec) &&
+            timestampSec >= 0
+              ? Math.round(timestampSec * 10) / 10
+              : undefined;
+          if (control.ruleId === SPELLING_RULE_ID)
+            return {
+              ...control,
+              ...resolveSpellingControl(control, options),
+              region: imageBoxToRegion(box_2d),
+              ...(validTs !== undefined ? { timestampSec: validTs } : {}),
+            };
+          const requirement = requirements.find(
+            (r) => r.ruleId === control.ruleId,
+          );
+          if (!requirement) throw new Error("invalid_controls");
           return {
             ...control,
-            ...resolveSpellingControl(control, options),
+            ...resolveVisualControl(requirement, control, options),
             region: imageBoxToRegion(box_2d),
+            ...(validTs !== undefined ? { timestampSec: validTs } : {}),
           };
-        const requirement = requirements.find(
-          (r) => r.ruleId === control.ruleId,
-        );
-        if (!requirement) throw new Error("invalid_controls");
-        return {
-          ...control,
-          ...resolveVisualControl(requirement, control, options),
-          region: imageBoxToRegion(box_2d),
-        };
-      });
+        },
+      );
       const ruleIds = new Set(reviewed.map((control) => control.ruleId));
       if (
         ruleIds.size !== visual.length ||
@@ -245,22 +334,26 @@ export async function analyzeReview(
         inputTokens: result.usage.inputTokens,
         outputTokens: result.usage.outputTokens,
       };
-      const controls = await completeCommentLocations(
-        reviewed,
-        async (targets) => {
-          const located = await requestCommentLocations(
-            image,
-            targets,
-            provider,
-            abortSignal,
-          );
-          for (const key of ["inputTokens", "outputTokens"] as const) {
-            if (located.usage[key] !== undefined)
-              usage[key] = (usage[key] ?? 0) + located.usage[key]!;
-          }
-          return located.locations;
-        },
-      );
+      const controls = localizationImage
+        ? await completeCommentLocations(reviewed, async (targets) => {
+            const located = await requestCommentLocations(
+              localizationImage,
+              targets,
+              provider,
+              abortSignal,
+            );
+            for (const key of ["inputTokens", "outputTokens"] as const) {
+              if (located.usage[key] !== undefined)
+                usage[key] = (usage[key] ?? 0) + located.usage[key]!;
+            }
+            return located.locations;
+          })
+        : reviewed.map((control) => ({
+            ...control,
+            ...(hasValidCommentRegion(control)
+              ? { locationStatus: "located" as const }
+              : {}),
+          }));
       const byId = new Map(
         controls.map((control) => [control.ruleId, control]),
       );
@@ -295,6 +388,9 @@ export async function analyzeReview(
             : {}),
           ...(control.locationStatus
             ? { locationStatus: control.locationStatus }
+            : {}),
+          ...(assessment.timestampSec !== undefined
+            ? { timestampSec: assessment.timestampSec }
             : {}),
         });
       }
@@ -352,5 +448,9 @@ export async function analyzeReview(
                 : "provider_error",
         },
       };
+    } finally {
+      if (uploadedGeminiFile) {
+        await deleteGeminiFile(uploadedGeminiFile);
+      }
     }
 }
