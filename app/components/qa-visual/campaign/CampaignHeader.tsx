@@ -11,7 +11,6 @@ import {
   ScanLine,
   ScanSearch,
   Send,
-  Users,
 } from "lucide-react";
 
 import { Avatar } from "@/app/components/qa-visual/shared/visuals";
@@ -21,7 +20,6 @@ export type CampaignView = "review" | "gallery";
 export function CampaignHeader({
   campaignName,
   reviewer,
-  onShare,
   onAnalyze,
   onRefresh,
   refreshing = false,
@@ -38,7 +36,6 @@ export function CampaignHeader({
 }: {
   campaignName?: string;
   reviewer: string;
-  onShare?: () => void;
   /**
    * scope "pending" analyzes pieces without a current result; "findings" repeats the pieces with
    * findings; "all" repeats every piece; "retry" only failed ones.
@@ -133,12 +130,6 @@ export function CampaignHeader({
             <span className="qa-collapsible-label">
               {refreshing ? "Actualizando…" : "Actualizar desde Drive"}
             </span>
-          </button>
-        )}
-        {onShare && (
-          <button className="button secondary" onClick={onShare} title="Compartir" aria-label="Compartir">
-            <Users size={15} />
-            <span className="qa-collapsible-label">Compartir</span>
           </button>
         )}
         {onSendToClient && (

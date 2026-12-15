@@ -298,7 +298,6 @@ function ReviewWorkspace({
       <CampaignHeader
         campaignName={inventory.campaignName}
         reviewer={reviewer}
-        onShare={() => session.setModal("share")}
         analyzing={agent.busy}
         onRefresh={onRefresh}
         refreshing={refreshing}
