@@ -172,7 +172,13 @@ export function WorkspaceLayout({
     const keepMobileOnChat = () => {
       // Without chat access /workspace sends them back here: no redirect loop.
       if (chatBlocked) return;
-      if (mobileViewport.matches && pathname !== "/workspace") {
+      const mobileAllowed =
+        pathname === "/workspace" ||
+        pathname === "/workspace/requests" ||
+        pathname.startsWith("/workspace/requests/") ||
+        pathname === "/workspace/reviews" ||
+        pathname.startsWith("/workspace/reviews/");
+      if (mobileViewport.matches && !mobileAllowed) {
         router.replace("/workspace");
       }
     };
