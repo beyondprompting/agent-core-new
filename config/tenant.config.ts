@@ -39,10 +39,6 @@ export interface TenantConfig {
     svg: string;
     // Si el logo necesita fondo especial
     forceDarkBackground?: boolean;
-    // Logo chico (isotipo) para arriba del sidebar plegado. SVG inline en una
-    // sola variable; los fill se reemplazan por el color del tema (negro en
-    // light, blanco en dark). Vacío ("") = no se muestra nada.
-    collapsedSvg?: string;
   };
 
   // Paleta de colores (CSS HSL values sin hsl())
@@ -148,8 +144,6 @@ const activeTenantConfig: TenantConfig = {
       <text x="0" y="30" font-family="Arial, sans-serif" font-size="20" font-weight="bold" fill="currentColor">Beyond Prompting</text>
     </svg>`,
     forceDarkBackground: false,
-    // Sin isotipo para este cliente: el sidebar plegado no muestra logo.
-    collapsedSvg: "",
   },
 
   colors: {

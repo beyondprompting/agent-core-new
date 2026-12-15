@@ -7,7 +7,9 @@ import { clientConfig } from "@/config/tenant.config";
  * Renders nothing when the tenant has no mark.
  */
 export function AgencyMark({ className = "" }: { className?: string }) {
-  const svg = clientConfig.logo.collapsedSvg?.trim();
+  const svg = (
+    clientConfig.logo as { collapsedSvg?: string }
+  ).collapsedSvg?.trim();
   if (!svg) return null;
   const themed = svg
     .replace(/fill="(?!none")[^"]*"/g, 'fill="currentColor"')
