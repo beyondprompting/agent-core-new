@@ -1,5 +1,4 @@
 import { convexAuthNextjsToken } from "@convex-dev/auth/nextjs/server";
-import { qaVisualEnabled } from "./enabled";
 
 /**
  * Forwards an authenticated media request to the Convex HTTP action. The session token lives
@@ -7,7 +6,6 @@ import { qaVisualEnabled } from "./enabled";
  * Immutable responses keep their cache headers and ETag so a second visit downloads nothing.
  */
 export async function proxyQaMedia(request: Request) {
-  if (!qaVisualEnabled()) return new Response(null, { status: 404 });
   const token = await convexAuthNextjsToken();
   if (!token) return new Response(null, { status: 404 });
   try {

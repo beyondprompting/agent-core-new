@@ -6,11 +6,6 @@ import { internalQuery } from "../_generated/server";
 import { isExternalRoleTarget } from "../lib/userRoles";
 import { isInternalUserActive } from "../lib/internalUserStatus";
 
-/** Backend switch: QA_VISUAL_ENABLED=false in a Convex deployment turns every QA function off. */
-export function qaVisualDisabled() {
-  return process.env.QA_VISUAL_ENABLED === "false";
-}
-
 /**
  * Campaigns a QA user can work on. `null` = every campaign (super_admin). A Delivery user
  * sees the campaigns of the clients assigned to it: a whole-client assignment covers every
@@ -28,7 +23,6 @@ const brandKey = (clientId: Id<"corClients">, brandId: Id<"clientBrands">) =>
  * use `qaCampaign`, `requireCampaign` or `requireVersion`, which also check the scope.
  */
 export async function requireQaViewer(ctx: QueryCtx): Promise<QaViewer> {
-  if (qaVisualDisabled()) throw new Error("QA Visual no está habilitado");
   const userId = await getAuthUserId(ctx);
   if (!userId) throw new Error("Acceso denegado");
   const role = await ctx.db

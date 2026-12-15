@@ -4,7 +4,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { isExternalRoleTarget } from "../lib/userRoles";
 import { externalPieceRole } from "../lib/externalPieceRoles";
-import { campaignInScope, qaVisualDisabled, requireQaViewer, type QaViewer } from "./access";
+import { campaignInScope, requireQaViewer, type QaViewer } from "./access";
 
 /**
  * Client portal access (§23.6). External users with a piece role (workRole pieceReview or
@@ -79,7 +79,6 @@ export function assignmentCoversCampaign(
 }
 
 export async function portalViewer(ctx: QueryCtx) {
-  if (qaVisualDisabled()) return null;
   const userId = await getAuthUserId(ctx);
   if (!userId) return null;
   const qa = await qaPreviewViewer(ctx, userId);

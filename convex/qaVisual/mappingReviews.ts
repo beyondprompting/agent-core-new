@@ -10,7 +10,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "../_generated/server";
-import { requireCampaign, qaVisualDisabled } from "./access";
+import { requireCampaign } from "./access";
 import { analysisPool } from "./analysisPool";
 import {
   mappingSources,
@@ -258,8 +258,7 @@ export const batchInput = internalQuery({
     if (
       !batch ||
       batch.status !== "scheduled" ||
-      batch.attempt !== attempt ||
-      qaVisualDisabled()
+      batch.attempt !== attempt
     )
       return null;
     const run = await ctx.db.get(batch.runId);

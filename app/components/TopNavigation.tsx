@@ -95,11 +95,7 @@ export function TopNavigation() {
     if (tab.href === "/workspace") return canUseChat;
     if (tab.href === "/workspace/reviews") return isPieceReviewer;
     if (tab.href === "/workspace/qa-visual") {
-      // Same switch as the route (QA_VISUAL_ENABLED), exposed by next.config.js.
-      return (
-        process.env.NEXT_PUBLIC_QA_VISUAL_ENABLED === "true" &&
-        accessProfile?.canAccessQaVisual === true
-      );
+      return accessProfile?.canAccessQaVisual === true;
     }
     if (tab.href === "/workspace/requests")
       return (

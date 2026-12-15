@@ -4,7 +4,6 @@ import { v } from "convex/values";
 import { internalQuery, query } from "../_generated/server";
 import { canAdministerPlatform, isExternalRoleTarget } from "../lib/userRoles";
 import { externalPieceRole } from "../lib/externalPieceRoles";
-import { qaVisualDisabled } from "../qaVisual/access";
 import { canUseTaskWorkspace } from "../lib/workspaceAccess";
 
 // Actions resolve the same database-backed authorization as queries/mutations.
@@ -32,7 +31,7 @@ export const viewerAccessProfile = query({
     // Delivery: internal role that only works in QA Visual (campaigns of its clients).
     const isDelivery = internal && role?.platformRole === "delivery";
     const canAccessQaVisual =
-      internal && !qaVisualDisabled() && (role?.platformRole === "super_admin" || isDelivery);
+      internal && (role?.platformRole === "super_admin" || isDelivery);
     // Only the two restricted roles lose the brief chat and the tasks; everyone else keeps them.
     const canUseChat = await canUseTaskWorkspace(ctx, userId);
     return {
@@ -43,7 +42,7 @@ export const viewerAccessProfile = query({
       canAccessControlPanel: !approvedExternalUser && canUseChat,
       isDelivery,
       // External piece reviewers see the client portal instead of the chat.
-      pieceRole: approvedExternalUser && !qaVisualDisabled() ? externalPieceRole(approvedExternalUser.workRole) : null,
+      pieceRole: approvedExternalUser ? externalPieceRole(approvedExternalUser.workRole) : null,
       userId,
       kind: approvedExternalUser ? ("external" as const) : ("internal" as const),
       approvedExternalUserId: approvedExternalUser?._id,
