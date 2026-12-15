@@ -211,11 +211,12 @@ export function MappingPanel({
   const gridWrap = useRef<HTMLDivElement>(null);
   const cellPop = useRef<HTMLDivElement>(null);
   const [popAt, setPopAt] = useState<{ top: number; left: number }>();
+  const openKey = open ? `${open.piece}|${open.cell}` : "";
   useLayoutEffect(() => {
     const wrap = gridWrap.current;
     const pop = cellPop.current;
     if (!open || !wrap || !pop) {
-      if (popAt) setPopAt(undefined);
+      setPopAt((prev) => (prev === undefined ? prev : undefined));
       return;
     }
     const anchor =
@@ -228,25 +229,33 @@ export function MappingPanel({
     const height = pop.offsetHeight;
     const below = a.bottom - w.top + wrap.scrollTop + 4;
     const above = a.top - w.top + wrap.scrollTop - height - 4;
-    const top =
+    const top = Math.round(
       a.bottom + height + 8 > w.bottom && above >= wrap.scrollTop
         ? above
-        : below;
-    const left = Math.max(
-      8,
-      Math.min(
-        a.left - w.left + wrap.scrollLeft,
-        wrap.scrollLeft + wrap.clientWidth - pop.offsetWidth - 8,
+        : below,
+    );
+    const left = Math.round(
+      Math.max(
+        8,
+        Math.min(
+          a.left - w.left + wrap.scrollLeft,
+          wrap.scrollLeft + wrap.clientWidth - pop.offsetWidth - 8,
+        ),
       ),
     );
-    if (popAt?.top !== top || popAt?.left !== left) setPopAt({ top, left });
-  });
+    setPopAt((prev) =>
+      prev && prev.top === top && prev.left === left ? prev : { top, left },
+    );
+  }, [openKey, screen, picked, query, picker.all, picker.text]);
   // On a short screen the panel may fall below the visible part of the table: bring it into
   // view, so its buttons («Aprobar») are not hidden.
   useEffect(() => {
-    if (popAt)
+    if (!openKey) return;
+    const id = requestAnimationFrame(() => {
       cellPop.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [popAt]);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [openKey]);
   // A click outside the panel, or Escape, closes it.
   useEffect(() => {
     if (!open) return;
