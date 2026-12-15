@@ -98,9 +98,16 @@ export function matrixOrders(matrix: Matrix | undefined) {
   return { orders, dateColumn, cells };
 }
 
+function builtinFormatGroup(normalized: string): "POST" | "STORY" | undefined {
+  if (/^POST(?: ESTATIC[AO]S?)?$/.test(normalized)) return "POST";
+  if (/^STOR(?:Y|IES)(?: ESTATIC[AO]S?)?$/.test(normalized)) return "STORY";
+  return undefined;
+}
+
 /**
  * Whether a CSV value and a matrix value say the same: equal ignoring case, accents and
- * separators, or declared equivalent by the team (§5.5). There are no hidden equivalences.
+ * separators, built-in static format equivalences (POST ↔ Post Estático, STORY ↔ Story/Stories
+ * Estática), or declared equivalent by the team (§5.5).
  */
 export function sameIdentity(
   column: IdentityColumn,
@@ -110,15 +117,17 @@ export function sameIdentity(
 ) {
   const a = normalize(csvValue),
     b = normalize(matrixValue);
-  return (
-    a === b ||
-    overrides.some(
-      (o) =>
-        o.kind === "matrixEquivalence" &&
-        o.column === column &&
-        normalize(o.from ?? "") === a &&
-        normalize(o.to ?? "") === b,
-    )
+  if (a === b) return true;
+  if (column === "FORMATO_TIPO") {
+    const groupA = builtinFormatGroup(a);
+    if (groupA && groupA === builtinFormatGroup(b)) return true;
+  }
+  return overrides.some(
+    (o) =>
+      o.kind === "matrixEquivalence" &&
+      o.column === column &&
+      normalize(o.from ?? "") === a &&
+      normalize(o.to ?? "") === b,
   );
 }
 

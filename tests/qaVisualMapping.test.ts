@@ -46,7 +46,10 @@ import {
   csvTable,
   productionByPiece,
 } from "../convex/qaVisual/model/productionCsv";
-import { buildRequirements } from "../convex/qaVisual/model/requirements";
+import {
+  buildRequirements,
+  sameIdentity,
+} from "../convex/qaVisual/model/requirements";
 import { pieceKey } from "../convex/qaVisual/model/normalize";
 import {
   checkAnswer,
@@ -87,9 +90,9 @@ const order = (row: number, piece: string, h: number, date: string) => {
     [`O${row}`]: date,
   });
 };
-order(6, "Post Estático", 1080, "Miércoles 25");
-order(7, "Post Estático", 1080, "HOY");
-order(8, "Stories Estática", 1920, "HOY");
+order(6, "Post Animado", 1080, "Miércoles 25");
+order(7, "Post Animado", 1080, "HOY");
+order(8, "Stories Animada", 1920, "HOY");
 const matrix = {
   name: "MATRIZ.xlsx",
   cells: Object.entries(cells).map(([cell, text]) => ({
@@ -186,19 +189,19 @@ const postEquivalence: LinkOverride = {
   kind: "matrixEquivalence",
   column: "FORMATO_TIPO",
   from: "POST",
-  to: "Post Estático",
+  to: "Post Animado",
 };
 const postValues = {
   column: "FORMATO_TIPO" as const,
   csvValue: "POST",
-  matrixValue: "Post Estático",
+  matrixValue: "Post Animado",
 };
 
 test("the matrix row is chosen by its date and size when an order repeats", () => {
   const production = {
     ...productionByPiece(csv)[pieceKey(POST)],
     // The CSV says what the matrix says.
-    format: "POST ESTÁTICO",
+    format: "POST ANIMADO",
     duplicates: undefined,
   };
   const today = buildRequirements(matrix, `${POST}_HOY.png`, {
@@ -262,10 +265,10 @@ test("names are compared exactly: there are no hidden rules for words or prefixe
       r.matrix?.differences?.map((d) => `${d.csvValue} / ${d.matrixValue}`),
     ]),
     [
-      [2, "missing", ["POST / Post Estático"]],
-      [3, "missing", ["POST / Post Estático"]],
-      [4, "missing", ["STORY / Stories Estática"]],
-      [5, "missing", ["POST / Post Estático"]],
+      [2, "missing", ["POST / Post Animado"]],
+      [3, "missing", ["POST / Post Animado"]],
+      [4, "missing", ["STORY / Stories Animada"]],
+      [5, "missing", ["POST / Post Animado"]],
     ],
   );
   // With the equivalence approved, the same rows are already linked.
@@ -387,7 +390,7 @@ test("an equivalence is approved only when the piece links to the chosen order",
   });
   assert.equal(other.ok, false);
   assert.match(!other.ok ? other.errors[0] : "", /fila 6, no al elegido/);
-  // «STORY» = «Post Estático» would link the story to a post of another size.
+  // «STORY» = «Post Animado» would link the story to a post of another size.
   const wrong = verifyEquivalences({
     ...base,
     piece: images[2].name,
@@ -396,7 +399,7 @@ test("an equivalence is approved only when the piece links to the chosen order",
       {
         column: "FORMATO_TIPO",
         csvValue: "STORY",
-        matrixValue: "Post Estático",
+        matrixValue: "Post Animado",
       },
     ],
   });
@@ -432,7 +435,7 @@ test("identity cells take exactly the value of the chosen order and nothing else
     csvLine: 4,
     column: "FORMATO_TIPO",
     from: "STORY",
-    to: "Stories Estática",
+    to: "Stories Animada",
     order: "8",
     piece: images[2].name,
   };
@@ -445,7 +448,7 @@ test("identity cells take exactly the value of the chosen order and nothing else
   before.forEach((line, i) =>
     assert.equal(
       after[i],
-      i === 3 ? line.replace(",STORY,", ",Stories Estática,") : line,
+      i === 3 ? line.replace(",STORY,", ",Stories Animada,") : line,
     ),
   );
   const fixed = mappingReport({ images, csvText: verified.text, matrix });
@@ -474,7 +477,7 @@ test("identity cells take exactly the value of the chosen order and nothing else
   );
   // Copying a post order into the story: it links, but not to the order chosen.
   assert.match(
-    refused({ ...story, to: "Post Estático", order: "6" }),
+    refused({ ...story, to: "Post Animado", order: "6" }),
     /fila 7, no al elegido \(fila 6\)/,
   );
 });
@@ -892,7 +895,7 @@ test("Gemini explains and proposes, code verifies and only the CSV is written", 
   // Step 2: the rows do not say what the matrix says.
   const second = await reviewMapping(context());
   const body = d.calls.model[1].body;
-  assert.match(body, /Post Estático/);
+  assert.match(body, /Post Animado/);
   assert.match(
     body,
     /Miércoles 25/,
@@ -901,7 +904,7 @@ test("Gemini explains and proposes, code verifies and only the CSV is written", 
   assert.doesNotMatch(body, /\$5,99|\$9,99|OFERTA DE VALOR|MATRIZ\.xlsx/);
   // The model still reads the row and the orders by column name.
   assert.match(body, /FORMATO_TIPO\\?":\\?"POST/);
-  assert.match(body, /FORMATO_TIPO\\?":\\?"Post Estático/);
+  assert.match(body, /FORMATO_TIPO\\?":\\?"Post Animado/);
   assertConvexKeys(second, "review");
   const formatEdits = second.suggestions.flatMap((s) => s.edits);
   assert.deepEqual(
@@ -909,10 +912,10 @@ test("Gemini explains and proposes, code verifies and only the CSV is written", 
       .map((e) => [e.csvLine, e.column, e.to, e.order])
       .sort((a, b) => Number(a[0]) - Number(b[0])),
     [
-      [2, "FORMATO_TIPO", "Post Estático", "6"],
-      [3, "FORMATO_TIPO", "Post Estático", "7"],
-      [4, "FORMATO_TIPO", "Stories Estática", "8"],
-      [5, "FORMATO_TIPO", "Post Estático", "7"],
+      [2, "FORMATO_TIPO", "Post Animado", "6"],
+      [3, "FORMATO_TIPO", "Post Animado", "7"],
+      [4, "FORMATO_TIPO", "Stories Animada", "8"],
+      [5, "FORMATO_TIPO", "Post Animado", "7"],
     ],
   );
   assert.deepEqual(
@@ -927,7 +930,7 @@ test("Gemini explains and proposes, code verifies and only the CSV is written", 
   assert.ok(
     (
       await checkEquivalences(context(), images[0].name, "8", [
-        { ...postValues, matrixValue: "Stories Estática" },
+        { ...postValues, matrixValue: "Stories Animada" },
       ])
     ).error,
   );
@@ -950,7 +953,7 @@ test("Gemini explains and proposes, code verifies and only the CSV is written", 
   assert.ok(written.startsWith("﻿"));
   assert.equal(
     written.split("\r\n")[3],
-    `OFFLINE_45,${stem(images[2].name)},NOTORIEDAD,AUTORAPIDO,META,Stories Estática,1080,1920,FECHAS_HOY.ai,PARTE Y COMPARTE 5 PRESAS,"5,99"`,
+    `OFFLINE_45,${stem(images[2].name)},NOTORIEDAD,AUTORAPIDO,META,Stories Animada,1080,1920,FECHAS_HOY.ai,PARTE Y COMPARTE 5 PRESAS,"5,99"`,
   );
   const after = await inspectDriveFolder(url);
   assert.ok("folder" in after && after.mapping?.status === "ready");
@@ -1484,5 +1487,101 @@ test("csv_missing answer deps stay valid even when there are zero freeRows", () 
       report.freeRows,
     ).current,
     false,
+  );
+});
+
+test("POST/Post Estático and STORY/Story Estática are built-in equivalences; other formats still mismatch", () => {
+  // Built-in static format equivalences (both directions, accents/casing/plural ignored)
+  assert.equal(sameIdentity("FORMATO_TIPO", "POST", "Post Estático"), true);
+  assert.equal(sameIdentity("FORMATO_TIPO", "Post Estático", "POST"), true);
+  assert.equal(sameIdentity("FORMATO_TIPO", "post", "POST ESTATICO"), true);
+  assert.equal(sameIdentity("FORMATO_TIPO", "STORY", "Story Estática"), true);
+  assert.equal(sameIdentity("FORMATO_TIPO", "STORY", "Stories Estática"), true);
+  assert.equal(
+    sameIdentity("FORMATO_TIPO", "STORY", "Stories Estáticas"),
+    true,
+  );
+  assert.equal(sameIdentity("FORMATO_TIPO", "STORIES", "Story Estática"), true);
+  assert.equal(sameIdentity("FORMATO_TIPO", "Stories Estática", "STORY"), true);
+
+  // Non-static formats and cross-format pairs must still be flagged as mismatches
+  assert.equal(sameIdentity("FORMATO_TIPO", "POST", "Video Ad"), false);
+  assert.equal(sameIdentity("FORMATO_TIPO", "STORY", "Stories Animada"), false);
+  assert.equal(sameIdentity("FORMATO_TIPO", "POST", "Post Carrusel"), false);
+  assert.equal(sameIdentity("FORMATO_TIPO", "POST", "Post Animado"), false);
+  assert.equal(sameIdentity("FORMATO_TIPO", "POST", "Stories Estática"), false);
+  assert.equal(sameIdentity("FORMATO_TIPO", "STORY", "Post Estático"), false);
+  assert.equal(
+    sameIdentity("FORMATO_TIPO", "CARRUSEL", "Post Carrousel"),
+    false,
+  );
+  // Only applies to FORMATO_TIPO, never other identity columns
+  assert.equal(sameIdentity("CANAL", "POST", "Post Estático"), false);
+
+  // End-to-end mappingReport check with static + animated/video orders
+  const staticMatrix = {
+    name: "MATRIZ.xlsx",
+    cells: [
+      { sheet: "PRODUCCION", cell: "A5", text: "CAMPAÑA" },
+      { sheet: "PRODUCCION", cell: "B5", text: "FASE" },
+      { sheet: "PRODUCCION", cell: "C5", text: "CANAL" },
+      { sheet: "PRODUCCION", cell: "D5", text: "MEDIO" },
+      { sheet: "PRODUCCION", cell: "E5", text: "FORMATO" },
+      { sheet: "PRODUCCION", cell: "I5", text: "ANCHO" },
+      { sheet: "PRODUCCION", cell: "J5", text: "ALTO" },
+      { sheet: "PRODUCCION", cell: "A6", text: "CAMP" },
+      { sheet: "PRODUCCION", cell: "B6", text: "F1" },
+      { sheet: "PRODUCCION", cell: "C6", text: "DOM" },
+      { sheet: "PRODUCCION", cell: "D6", text: "META" },
+      { sheet: "PRODUCCION", cell: "E6", text: "Post Estático" },
+      { sheet: "PRODUCCION", cell: "I6", text: "1080" },
+      { sheet: "PRODUCCION", cell: "J6", text: "1080" },
+      { sheet: "PRODUCCION", cell: "A7", text: "CAMP" },
+      { sheet: "PRODUCCION", cell: "B7", text: "F1" },
+      { sheet: "PRODUCCION", cell: "C7", text: "DOM" },
+      { sheet: "PRODUCCION", cell: "D7", text: "META" },
+      { sheet: "PRODUCCION", cell: "E7", text: "Stories Estática" },
+      { sheet: "PRODUCCION", cell: "I7", text: "1080" },
+      { sheet: "PRODUCCION", cell: "J7", text: "1920" },
+      { sheet: "PRODUCCION", cell: "A8", text: "CAMP" },
+      { sheet: "PRODUCCION", cell: "B8", text: "F2" },
+      { sheet: "PRODUCCION", cell: "C8", text: "DOM" },
+      { sheet: "PRODUCCION", cell: "D8", text: "META" },
+      { sheet: "PRODUCCION", cell: "E8", text: "Video Ad" },
+      { sheet: "PRODUCCION", cell: "I8", text: "1080" },
+      { sheet: "PRODUCCION", cell: "J8", text: "1080" },
+      { sheet: "PRODUCCION", cell: "A9", text: "CAMP" },
+      { sheet: "PRODUCCION", cell: "B9", text: "F2" },
+      { sheet: "PRODUCCION", cell: "C9", text: "DOM" },
+      { sheet: "PRODUCCION", cell: "D9", text: "META" },
+      { sheet: "PRODUCCION", cell: "E9", text: "Stories Animada" },
+      { sheet: "PRODUCCION", cell: "I9", text: "1080" },
+      { sheet: "PRODUCCION", cell: "J9", text: "1920" },
+    ],
+  };
+  const staticCsv = [
+    header,
+    "CAMP,p_post,F1,DOM,META,POST,1080,1080,HOY,PROD,5",
+    "CAMP,p_story,F1,DOM,META,STORY,1080,1920,HOY,PROD,5",
+    "CAMP,p_video,F2,DOM,META,POST,1080,1080,HOY,PROD,5",
+    "CAMP,p_anim,F2,DOM,META,STORY,1080,1920,HOY,PROD,5",
+  ].join("\n");
+  const report = mappingReport({
+    images: [
+      { name: "p_post.png", width: 1080, height: 1080 },
+      { name: "p_story.png", width: 1080, height: 1920 },
+      { name: "p_video.mp4", width: 1080, height: 1080 },
+      { name: "p_anim.mp4", width: 1080, height: 1920 },
+    ],
+    csvText: staticCsv,
+    matrix: staticMatrix,
+  });
+  assert.equal(report.linked, 2);
+  assert.deepEqual(
+    report.problems.map((p) => [p.piece, p.status]),
+    [
+      ["p_video.mp4", "matrix_missing"],
+      ["p_anim.mp4", "matrix_missing"],
+    ],
   );
 });
