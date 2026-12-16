@@ -52,13 +52,6 @@ function ControlPanelContent() {
   const [viewMode, setViewMode] = useState<ControlPanelView>("board");
   const [publicationTab, setPublicationTab] =
     useState<ControlPanelPublicationTab>("all");
-  const linkedTaskClients = useQuery(
-    api.data.controlPanel.listMyClientProjects,
-    taskId ? {} : "skip",
-  ) as ControlPanelClient[] | undefined;
-  // Resolve the URL against all authorized tasks, independently of board filters.
-  const selectedTask = linkedTaskClients?.flatMap(entry => entry.projects)
-    .flatMap(group => group.tasks).find(task => String(task._id) === taskId);
   const openTask = (task: FullTask) => {
     const next = new URLSearchParams(params.toString());
     next.set("taskId", String(task._id));
@@ -132,6 +125,29 @@ function ControlPanelContent() {
   const panelClients = useQuery(api.data.controlPanel.listMyClientProjects, {
     status: statusFilter,
   }) as ControlPanelClient[] | undefined;
+
+  const taskFromPanel = useMemo(
+    () =>
+      taskId
+        ? panelClients
+            ?.flatMap((entry) => entry.projects)
+            .flatMap((group) => group.tasks)
+            .find((task) => String(task._id) === taskId)
+        : undefined,
+    [panelClients, taskId],
+  );
+  // Only fetch a single task when the URL points to one filtered out of `panelClients`.
+  const needsFallbackTask = Boolean(
+    taskId && panelClients !== undefined && !taskFromPanel,
+  );
+  const fallbackTask = useQuery(
+    api.data.controlPanel.getMyControlPanelTask,
+    needsFallbackTask && taskId ? { taskId } : "skip",
+  ) as FullTask | null | undefined;
+  const selectedTask = taskFromPanel ?? fallbackTask ?? undefined;
+  const isLoadingSelectedTask =
+    panelClients === undefined ||
+    (needsFallbackTask && fallbackTask === undefined);
 
   const visibleClients = useMemo(() => {
     if (!panelClients) return [];
@@ -406,7 +422,7 @@ function ControlPanelContent() {
 
       {taskId && !selectedTask && (
         <div role="status" className="absolute bottom-6 right-6 z-50 max-w-sm rounded-xl border border-border bg-card p-4 text-sm shadow-lg">
-          <p>{linkedTaskClients === undefined ? "Cargando tarea…" : "Esta tarea no está disponible o no tenés permiso para verla."}</p>
+          <p>{isLoadingSelectedTask ? "Cargando tarea…" : "Esta tarea no está disponible o no tenés permiso para verla."}</p>
           <button type="button" onClick={closeTask} className="mt-2 text-primary hover:underline">Volver al panel</button>
         </div>
       )}
