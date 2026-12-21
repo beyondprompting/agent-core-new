@@ -135,12 +135,13 @@ export function CostTrendChart({
               {/* Zona de hover más grande que la barra, también en periodos sin gasto. */}
               <rect x={barX} y={0} width={barWidth} height={innerHeight} fill="transparent" />
               {segments.map(({ series, y, height: segmentHeight }, index) => {
-                // 2px de separación entre segmentos; solo la punta de la barra va redondeada.
-                const visibleHeight = Math.max(segmentHeight - (index === 0 ? 0 : SEGMENT_GAP), 1);
+                // 2px de separación entre segmentos cuando hay espacio; solo la punta va redondeada.
+                const gap = totalHeight >= segments.length * 4 && index > 0 ? SEGMENT_GAP : 0;
+                const clampedHeight = Math.min(Math.max(segmentHeight - gap, 0.5), innerHeight - y);
                 return (
                   <path
                     key={series.key}
-                    d={barPath(barX, y, barWidth, visibleHeight, index === segments.length - 1 ? 4 : 0)}
+                    d={barPath(barX, y, barWidth, clampedHeight, index === segments.length - 1 ? 4 : 0)}
                     className={series.fill}
                   />
                 );

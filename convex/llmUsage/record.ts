@@ -1,9 +1,13 @@
 import { v, type Infer } from "convex/values";
+import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { internalMutation, type MutationCtx } from "../_generated/server";
 import { analyticsDay } from "../analytics/calendar";
 import { computeLlmCost } from "./pricing";
 import { llmProviderValidator, llmUsageOriginValidator } from "./tables";
+
+const DRAIN_BATCH_SIZE = 50;
+const DRAINER_LEASE_MS = 60_000;
 
 export const llmUsageEventInput = v.object({
   occurredAt: v.number(),
@@ -23,8 +27,29 @@ export const llmUsageEventInput = v.object({
 export type LlmUsageEventInput = Infer<typeof llmUsageEventInput>;
 type LlmUsageEvent = Omit<Doc<"llmUsageEvents">, "_id" | "_creationTime">;
 
-export function priceEvent(input: LlmUsageEventInput): LlmUsageEvent {
-  return { ...input, ...computeLlmCost(input.model, input.occurredAt, input) };
+/** Normaliza subjects tipo "userId|session" al Id de usuario de Convex. */
+export function normalizeUsageUserId(userId: string | undefined | null): string | undefined {
+  if (!userId) return undefined;
+  const trimmed = userId.split("|")[0]?.trim();
+  return trimmed || undefined;
+}
+
+export function priceEvent(input: LlmUsageEventInput, rolledUp = true): LlmUsageEvent {
+  const userId = normalizeUsageUserId(input.userId);
+  const inputTokens = Math.max(0, input.inputTokens);
+  const cachedInputTokens = Math.min(Math.max(0, input.cachedInputTokens), inputTokens);
+  const outputTokens = Math.max(0, input.outputTokens);
+  const reasoningTokens = Math.max(0, input.reasoningTokens);
+  const normalized: LlmUsageEventInput = {
+    ...input,
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    reasoningTokens,
+    ...(userId ? { userId } : { userId: undefined }),
+  };
+  if (!userId) delete normalized.userId;
+  return { ...normalized, ...computeLlmCost(normalized.model, normalized.occurredAt, normalized), rolledUp };
 }
 
 const metricKeys = [
@@ -55,12 +80,13 @@ function rollupKeys(event: LlmUsageEvent): RollupKey[] {
     { periodType: "day" as const, periodKey: day },
     { periodType: "month" as const, periodKey: `${day.slice(0, 7)}-01` },
   ];
+  const userId = normalizeUsageUserId(event.userId);
   const entities = [
     { dimension: "total" as const, entityId: "all" },
     { dimension: "model" as const, entityId: event.model },
     { dimension: "agent" as const, entityId: event.agentName },
     { dimension: "provider" as const, entityId: event.provider },
-    ...(event.userId ? [{ dimension: "user" as const, entityId: event.userId }] : []),
+    ...(userId ? [{ dimension: "user" as const, entityId: userId }] : []),
   ];
   return periods.flatMap((period) => entities.map((entity) => ({ ...period, ...entity })));
 }
@@ -96,7 +122,12 @@ export async function applyToRollups(ctx: MutationCtx, events: LlmUsageEvent[], 
   }
 }
 
-export async function insertEvents(ctx: MutationCtx, inputs: LlmUsageEventInput[]) {
+export async function insertEvents(
+  ctx: MutationCtx,
+  inputs: LlmUsageEventInput[],
+  options: { applyRollups?: boolean } = {},
+) {
+  const applyRollups = options.applyRollups ?? true;
   const events: LlmUsageEvent[] = [];
   let skipped = 0;
   for (const input of inputs) {
@@ -108,14 +139,28 @@ export async function insertEvents(ctx: MutationCtx, inputs: LlmUsageEventInput[
         continue;
       }
     }
-    const event = priceEvent(input);
+    const event = priceEvent(input, applyRollups);
     await ctx.db.insert("llmUsageEvents", event);
     events.push(event);
   }
-  await applyToRollups(ctx, events);
+  if (applyRollups && events.length > 0) {
+    await applyToRollups(ctx, events);
+  }
   return { inserted: events.length, skipped };
 }
 
+async function scheduleDrainIfIdle(ctx: MutationCtx) {
+  const now = Date.now();
+  const state = await ctx.db.query("llmUsageState")
+    .withIndex("by_key", (q) => q.eq("key", "drainer")).unique();
+  if (state?.key === "drainer" && state.running && state.leaseUntil > now) return;
+  await ctx.scheduler.runAfter(0, internal.llmUsage.record.drainRollups, {});
+}
+
+/**
+ * Registra eventos en vivo solo en el ledger (append-only, sin tocar filas calientes de rollups)
+ * y despierta el drainer serializado para evitar conflictos OCC bajo ráfagas paralelas.
+ */
 export const recordLive = internalMutation({
   args: { events: v.array(llmUsageEventInput) },
   handler: async (ctx, { events }) => {
@@ -126,6 +171,62 @@ export const recordLive = internalMutation({
       const at = Math.min(...events.map((event) => event.occurredAt));
       await ctx.db.insert("llmUsageState", { key: "liveSince", at });
     }
-    await insertEvents(ctx, events);
+    const { inserted } = await insertEvents(ctx, events, { applyRollups: false });
+    if (inserted > 0) {
+      await scheduleDrainIfIdle(ctx);
+    }
+  },
+});
+
+/**
+ * Drainer serializado: aplica en lotes acotados los eventos con `rolledUp: false` a
+ * `llmUsageRollups`. Si un rebuild está corriendo, cede el paso sin duplicar trabajo.
+ */
+export const drainRollups = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const rebuild = await ctx.db.query("llmUsageState")
+      .withIndex("by_key", (q) => q.eq("key", "job:rebuild")).unique();
+    if (rebuild?.key === "job:rebuild" && rebuild.status === "running" && now - rebuild.updatedAt < 15 * 60_000) {
+      return;
+    }
+
+    const pending = await ctx.db.query("llmUsageEvents")
+      .withIndex("by_rolled_up", (q) => q.eq("rolledUp", false))
+      .take(DRAIN_BATCH_SIZE);
+
+    const state = await ctx.db.query("llmUsageState")
+      .withIndex("by_key", (q) => q.eq("key", "drainer")).unique();
+
+    if (pending.length === 0) {
+      if (state?.key === "drainer" && state.running) {
+        await ctx.db.patch(state._id, { running: false, leaseUntil: 0 });
+      }
+      return;
+    }
+
+    const lease = { running: true, leaseUntil: now + DRAINER_LEASE_MS };
+    if (state?.key === "drainer") {
+      await ctx.db.patch(state._id, lease);
+    } else {
+      await ctx.db.insert("llmUsageState", { key: "drainer", ...lease });
+    }
+
+    await applyToRollups(ctx, pending);
+    for (const row of pending) {
+      await ctx.db.patch(row._id, { rolledUp: true });
+    }
+
+    if (pending.length === DRAIN_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(0, internal.llmUsage.record.drainRollups, {});
+      return;
+    }
+
+    const latestState = await ctx.db.query("llmUsageState")
+      .withIndex("by_key", (q) => q.eq("key", "drainer")).unique();
+    if (latestState?.key === "drainer") {
+      await ctx.db.patch(latestState._id, { running: false, leaseUntil: 0 });
+    }
   },
 });

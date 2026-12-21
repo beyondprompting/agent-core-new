@@ -711,7 +711,7 @@ export const generateResponseAsync = internalAction({
     const prepareStart = Date.now();
     console.log("[GenerateResponse] 📍 PASO 2: Preparando contexto...");
     
-    const { args: preparedArgs, save, updateModel, userId: threadUserId } = await selectedAgent.start(
+    const { args: preparedArgs, save, updateModel, getSavedMessages, userId: threadUserId } = await selectedAgent.start(
       ctx,
       { promptMessageId },
       { threadId }
@@ -903,11 +903,15 @@ export const generateResponseAsync = internalAction({
     for (const step of result.steps) {
       await save({ step });
     }
+    const savedSourceKeys = getSavedMessages()
+      .filter((message: any) => Boolean(message.usage))
+      .map((message: any) => `agent:${message._id}`);
     await recordLlmUsage(ctx, {
       model: usedModel,
       agentName: selectedAgent.options.name ?? selectedAgentName,
       threadId,
       userId: threadUserId,
+      sourceKeys: savedSourceKeys,
       result,
     });
     

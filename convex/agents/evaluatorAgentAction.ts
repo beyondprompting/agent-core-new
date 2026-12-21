@@ -320,11 +320,15 @@ export const generateEvaluationAsync = internalAction({
       for (const step of result.steps) {
         await save({ step });
       }
+      const savedSourceKeys = getSavedMessages()
+        .filter((message: any) => Boolean(message.usage))
+        .map((message: any) => `agent:${message._id}`);
       await recordLlmUsage(ctx, {
         model: usedModel,
         agentName: evaluatorAgent.options.name ?? "Evaluador",
         threadId,
         userId: evaluationUserId,
+        sourceKeys: savedSourceKeys,
         result,
       });
 

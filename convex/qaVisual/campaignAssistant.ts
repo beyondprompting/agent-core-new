@@ -4,6 +4,7 @@ import {
   listUIMessages,
   saveMessage,
 } from "@convex-dev/agent";
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { generateText } from "ai";
 import { llmUsageAgentNames } from "../llmUsage/labels";
 import { recordLlmUsage } from "../llmUsage/track";
@@ -93,6 +94,7 @@ export const ask = action({
         threadId,
       });
     const identity = await ctx.auth.getUserIdentity();
+    const userId = (await getAuthUserId(ctx)) ?? identity?.subject?.split("|")[0];
     const prompt = question?.trim() || SUMMARY_PROMPT;
     if (prompt.length > 2000) {
       throw new Error(
@@ -143,6 +145,7 @@ export const ask = action({
         model,
         agentName: llmUsageAgentNames.qaVisualAssistant,
         threadId: activeThreadId,
+        userId: userId ? String(userId) : undefined,
         result,
       });
       return result.text.trim();

@@ -2,7 +2,7 @@ import type { LanguageModel, LanguageModelUsage, ProviderMetadata } from "ai";
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import { providerFromModel, type LlmProvider } from "./pricing";
-import type { LlmUsageEventInput } from "./record";
+import { normalizeUsageUserId, type LlmUsageEventInput } from "./record";
 
 type UsageStep = {
   usage?: LanguageModelUsage;
@@ -16,6 +16,9 @@ export type RecordLlmUsageArgs = {
   agentName: string;
   threadId?: string;
   userId?: string;
+  /** Clave(s) de idempotencia opcionales (por step con usage) para evitar duplicados con el backfill. */
+  sourceKey?: string;
+  sourceKeys?: string[];
   /** Resultado de generateText (usa `steps`) o de generateObject (usa `usage`). */
   result: UsageStep & { steps?: UsageStep[] };
 };
@@ -34,6 +37,8 @@ function modelIdentity(model: LanguageModel): { modelId: string; provider: LlmPr
 export function usageEventsFromResult(args: RecordLlmUsageArgs, occurredAt = Date.now()) {
   const { modelId, provider } = modelIdentity(args.model);
   const steps = args.result.steps?.length ? args.result.steps : [args.result];
+  const userId = normalizeUsageUserId(args.userId);
+  let emitted = 0;
   return steps.flatMap((step): LlmUsageEventInput[] => {
     const usage = step.usage;
     if (!usage) return [];
@@ -41,15 +46,18 @@ export function usageEventsFromResult(args: RecordLlmUsageArgs, occurredAt = Dat
     const outputTokens = usage.outputTokens ?? 0;
     if (inputTokens === 0 && outputTokens === 0) return [];
     const responseModel = step.response?.modelId;
+    const sourceKey = args.sourceKeys?.[emitted] ?? (emitted === 0 ? args.sourceKey : undefined);
+    emitted++;
     return [{
       occurredAt,
       origin: "live",
+      ...(sourceKey ? { sourceKey } : {}),
       provider,
       model: modelId,
       ...(responseModel && responseModel !== modelId ? { responseModel } : {}),
       agentName: args.agentName,
       ...(args.threadId ? { threadId: args.threadId } : {}),
-      ...(args.userId ? { userId: args.userId } : {}),
+      ...(userId ? { userId } : {}),
       inputTokens,
       cachedInputTokens: usage.inputTokenDetails?.cacheReadTokens ?? usage.cachedInputTokens ?? 0,
       outputTokens,

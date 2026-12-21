@@ -133,8 +133,8 @@ function CostContent({ costs, period }: { costs: CostDashboard; period: Analytic
         >
           <CostBarList items={costs.byUser} total={summary.costUsd} others={costs.othersCount.users} />
           <p className="mt-3 text-xs text-muted-foreground">
-            Atribuido al dueño del chat o de la evaluación. Los procesos sin usuario (títulos, QA
-            Visual) no aparecen aquí.
+            Atribuido al dueño del chat, la evaluación o la acción de QA Visual. Los procesos sin
+            usuario (como títulos automáticos) no aparecen aquí.
           </p>
         </AnalyticsPanel>
         <AnalyticsPanel title="Proveedor">
@@ -151,7 +151,9 @@ function CostContent({ costs, period }: { costs: CostDashboard; period: Analytic
           Costo estimado con los precios públicos de Google y OpenAI (tier Standard, en USD), aplicados
           por llamada según la fecha. No incluye impuestos, créditos ni descuentos de la factura.
           {costs.tracking.liveSince
-            ? ` Registro en vivo desde el ${formatDate(costs.tracking.liveSince)}; lo anterior proviene del histórico de mensajes.`
+            ? costs.tracking.backfillDone
+              ? ` Registro en vivo desde el ${formatDate(costs.tracking.liveSince)}; lo anterior proviene del histórico de mensajes.`
+              : ` Registro en vivo desde el ${formatDate(costs.tracking.liveSince)}. El histórico previo todavía no se cargó (backfill pendiente).`
             : " Datos cargados desde el histórico de mensajes."}
           {unpriced > 0 && ` ${formatNumber(unpriced)} llamadas usaron un modelo sin precio cargado y suman $0.`}
         </p>
@@ -168,7 +170,7 @@ function CostComposition({ costs }: { costs: CostDashboard }) {
     tokens: series.key === "outputCostUsd"
       ? summary.outputTokens
       : series.key === "inputCostUsd"
-        ? summary.inputTokens - summary.cachedInputTokens
+        ? Math.max(summary.inputTokens - summary.cachedInputTokens, 0)
         : summary.cachedInputTokens,
   }));
 

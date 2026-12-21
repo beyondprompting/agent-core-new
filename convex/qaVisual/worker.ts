@@ -296,6 +296,8 @@ export async function analyzeReview(
       await recordLlmUsage(ctx, {
         model: config.model,
         agentName: llmUsageAgentNames.qaVisualReview,
+        userId: work.requestedBy ? String(work.requestedBy) : undefined,
+        sourceKey: `qa:${reviewId}:${work.attemptIndex}`,
         result,
       });
       const options = {
@@ -352,6 +354,8 @@ export async function analyzeReview(
             await recordLlmUsage(ctx, {
               model: config.model,
               agentName: llmUsageAgentNames.qaVisualReview,
+              userId: work.requestedBy ? String(work.requestedBy) : undefined,
+              sourceKey: `qa:${reviewId}:${work.attemptIndex}:loc`,
               result: { usage: located.usage },
             });
             for (const key of ["inputTokens", "outputTokens"] as const) {

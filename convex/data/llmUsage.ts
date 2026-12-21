@@ -14,6 +14,7 @@ import {
 import { periodTypeValidator } from "../analytics/tables";
 import { canUserAccessAnalytics } from "../lib/analyticsAccess";
 import { llmModelLabel } from "../llmUsage/pricing";
+import { normalizeUsageUserId } from "../llmUsage/record";
 
 type Rollup = Doc<"llmUsageRollups">;
 type Dimension = Rollup["dimension"];
@@ -79,6 +80,8 @@ async function trend(ctx: QueryCtx, period: AnalyticsPeriod, today: string) {
   let range: Range;
   if (periodType === "day") {
     range = { periodType: "day", from: addAnalyticsDays(periodKey, -13), to: addAnalyticsDays(periodKey, 1) };
+  } else if (periodType === "month") {
+    range = { periodType: "day", from: periodKey, to: shiftAnalyticsPeriod(period, 1) };
   } else if (periodType === "all") {
     range = { periodType: "month", from: analyticsPeriod("month", analyticsFirstDay).periodKey,
       to: shiftAnalyticsPeriod(analyticsPeriod("month", today), 1) };
@@ -147,7 +150,8 @@ export const getCostDashboard = query({
     ]);
 
     const userRows = await Promise.all(users.rows.map(async ([entityId, metrics]) => {
-      const id = ctx.db.normalizeId("users", entityId);
+      const normalized = normalizeUsageUserId(entityId);
+      const id = normalized ? ctx.db.normalizeId("users", normalized) : null;
       const user = id ? await ctx.db.get(id) : null;
       return summarize(entityId, user?.name || user?.email || "Usuario sin nombre", metrics);
     }));

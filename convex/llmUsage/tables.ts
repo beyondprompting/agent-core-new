@@ -54,9 +54,12 @@ export const llmUsageTables = {
     cachedCostUsd: v.number(),
     outputCostUsd: v.number(),
     costUsd: v.number(),
+    /** false mientras espera que el drainer serializado lo sume a llmUsageRollups. */
+    rolledUp: v.optional(v.boolean()),
   })
     .index("by_source_key", ["sourceKey"])
-    .index("by_occurred_at", ["occurredAt"]),
+    .index("by_occurred_at", ["occurredAt"])
+    .index("by_rolled_up", ["rolledUp"]),
 
   /**
    * Agregados por día y por mes (zona America/Guayaquil, igual que el resto de analíticas).
@@ -73,6 +76,8 @@ export const llmUsageTables = {
   llmUsageState: defineTable(v.union(
     /** Momento en que empezó el registro en vivo; el backfill solo toma lo anterior. */
     v.object({ key: v.literal("liveSince"), at: v.number() }),
+    /** Lease del drainer serializado de rollups para evitar conflictos OCC bajo concurrencia. */
+    v.object({ key: v.literal("drainer"), running: v.boolean(), leaseUntil: v.number() }),
     v.object({
       key: llmUsageJobValidator,
       status: v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
