@@ -35,6 +35,8 @@ import {
   visualReviewPrompt,
 } from "./model/prompt";
 import { requestCommentLocations } from "./commentLocalization";
+import { llmUsageAgentNames } from "../llmUsage/labels";
+import { recordLlmUsage } from "../llmUsage/track";
 import { formatTimestamp, isGifMime, isVideoMime } from "./model/media";
 import {
   deleteGeminiFile,
@@ -291,6 +293,11 @@ export async function analyzeReview(
           },
         ],
       });
+      await recordLlmUsage(ctx, {
+        model: config.model,
+        agentName: llmUsageAgentNames.qaVisualReview,
+        result,
+      });
       const options = {
         changeRequests: changeRequests.length > 0,
         instructions: Boolean(instructions),
@@ -342,6 +349,11 @@ export async function analyzeReview(
               provider,
               abortSignal,
             );
+            await recordLlmUsage(ctx, {
+              model: config.model,
+              agentName: llmUsageAgentNames.qaVisualReview,
+              result: { usage: located.usage },
+            });
             for (const key of ["inputTokens", "outputTokens"] as const) {
               if (located.usage[key] !== undefined)
                 usage[key] = (usage[key] ?? 0) + located.usage[key]!;

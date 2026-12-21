@@ -29,6 +29,8 @@ import type { Equivalence } from "./model/mapping";
 import { sourceSelectionKey } from "./model/mappingReview";
 import { campaignSources } from "./sourceCache.node";
 import { campaignClient } from "./campaigns";
+import { llmUsageAgentNames } from "../llmUsage/labels";
+import { llmUsageSink } from "../llmUsage/track";
 
 type RegistrationResult =
   | { name: string; campaignId: string }
@@ -417,7 +419,14 @@ export const reviewMapping = action({
     const target = await mappingTarget(ctx, url, campaignId);
     if ("error" in target) return { error: target.error, suggestions: [] };
     try {
-      return await review({ ...target, selection: chosen }, pieces);
+      return await review(
+        {
+          ...target,
+          selection: chosen,
+          onUsage: llmUsageSink(ctx, { agentName: llmUsageAgentNames.qaVisualCsvRepair }),
+        },
+        pieces,
+      );
     } catch (error) {
       console.error("QA Visual: no se pudo revisar el mapeo", error);
       return { error: connectionError, suggestions: [] };
@@ -442,6 +451,7 @@ export const reviewBatch = internalAction({
         selection: input.selection,
         ...links,
         sources: campaignSources(ctx, input.campaignId),
+        onUsage: llmUsageSink(ctx, { agentName: llmUsageAgentNames.qaVisualCsvRepair }),
       },
       input.pieces,
     );

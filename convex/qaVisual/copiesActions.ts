@@ -20,6 +20,8 @@ import {
   type CopyItem,
 } from "./model/copies";
 import { linkOrders } from "./model/requirements";
+import { llmUsageAgentNames } from "../llmUsage/labels";
+import { llmUsageSink } from "../llmUsage/track";
 
 const folderUrl = (id: string) =>
   `https://drive.google.com/drive/folders/${id}`;
@@ -208,7 +210,10 @@ async function executeCopiesSync(
           items: b.items,
         }));
       } else {
-        const extracted = await extractCopyBlocksFromDriveDoc(copyDoc);
+        const extracted = await extractCopyBlocksFromDriveDoc(
+          copyDoc,
+          llmUsageSink(ctx, { agentName: llmUsageAgentNames.qaVisualCopies }),
+        );
         blocks = extracted.blocks;
         extractionIncomplete = extracted.coverage.isIncomplete;
         extractionCoverageRatio = extracted.coverage.ratio;
@@ -588,6 +593,7 @@ export const analyzeCopies = action({
             rules,
             expected: target.expected,
             blockNotes: target.blockNotes,
+            onUsage: llmUsageSink(ctx, { agentName: llmUsageAgentNames.qaVisualCopies }),
           });
           const allFindings = [...detFindings, ...aiResult.findings];
           const qaStatus: "passed" | "issues" =

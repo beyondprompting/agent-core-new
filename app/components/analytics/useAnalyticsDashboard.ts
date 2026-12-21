@@ -13,8 +13,13 @@ import {
   type AnalyticsPeriodType,
 } from "@/convex/analytics/calendar";
 
+export const analyticsTabs = ["operacion", "gasto"] as const;
+export type AnalyticsTab = (typeof analyticsTabs)[number];
+
 export function useAnalyticsDashboard() {
   const searchParams = useSearchParams();
+  const tab: AnalyticsTab =
+    analyticsTabs.find((value) => value === searchParams.get("tab")) ?? "operacion";
   const [today, setToday] = useState(() => analyticsDay(Date.now()));
   const periodType =
     analyticsPeriodTypes.find((type) => type === searchParams.get("period")) ??
@@ -31,7 +36,7 @@ export function useAnalyticsDashboard() {
     : undefined;
   const periodAnalytics = useQuery(
     api.data.analytics.getPeriodDashboard,
-    analyticsAccess?.canAccess ? { ...period, today } : "skip",
+    analyticsAccess?.canAccess && tab === "operacion" ? { ...period, today } : "skip",
   );
   const loadingBackfill =
     periodAnalytics?.canAccess === true && !periodAnalytics.ready;
@@ -74,6 +79,13 @@ export function useAnalyticsDashboard() {
     };
   }, []);
 
+  function selectTab(next: AnalyticsTab) {
+    const url = new URL(window.location.href);
+    if (next === "operacion") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", next);
+    window.history.replaceState(null, "", url);
+  }
+
   function selectPeriod(type: AnalyticsPeriodType, day: string) {
     if (!isAnalyticsDay(day) || day < analyticsFirstDay || day > today) return;
     const url = new URL(window.location.href);
@@ -89,6 +101,8 @@ export function useAnalyticsDashboard() {
 
   return {
     analyticsAccess,
+    tab,
+    selectTab,
     analytics,
     displayedPeriodType,
     loadingBackfill,

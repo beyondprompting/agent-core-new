@@ -5,6 +5,8 @@ import {
   saveMessage,
 } from "@convex-dev/agent";
 import { generateText } from "ai";
+import { llmUsageAgentNames } from "../llmUsage/labels";
+import { recordLlmUsage } from "../llmUsage/track";
 import { v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import { action, internalQuery, query, type QueryCtx } from "../_generated/server";
@@ -136,6 +138,12 @@ export const ask = action({
         maxRetries: 0,
         abortSignal: AbortSignal.timeout(45_000),
         ...(providerOptions ? { providerOptions: providerOptions as never } : {}),
+      });
+      await recordLlmUsage(ctx, {
+        model,
+        agentName: llmUsageAgentNames.qaVisualAssistant,
+        threadId: activeThreadId,
+        result,
       });
       return result.text.trim();
     };

@@ -9,12 +9,16 @@ import { LoadingScreen } from "../LoadingScreen";
 import { WorkspaceLayout } from "../WorkspaceLayout";
 import { AnalyticsOverview } from "./AnalyticsOverview";
 import { AnalyticsPeriodPicker } from "./AnalyticsPeriodPicker";
+import { AnalyticsTabs } from "./AnalyticsTabs";
+import { CostOverview } from "./costs/CostOverview";
 import { useAnalyticsDashboard } from "./useAnalyticsDashboard";
 
 export function AnalyticsDashboard() {
   const router = useRouter();
   const {
     analyticsAccess,
+    tab,
+    selectTab,
     analytics,
     displayedPeriodType,
     loadingBackfill,
@@ -52,15 +56,17 @@ export function AnalyticsDashboard() {
     router.push("/workspace");
   };
 
+  const costsTab = tab === "gasto";
   if (
     analyticsAccess === undefined ||
-    analytics === undefined ||
     threadsStatus === "LoadingFirstPage" ||
     !analyticsAccess.canAccess ||
-    !analytics.canAccess
+    (!costsTab && (analytics === undefined || !analytics.canAccess))
   ) {
     return <LoadingScreen />;
   }
+  // El gasto no depende de la carga inicial de analíticas operativas.
+  const periodLocked = !costsTab && loadingBackfill;
 
   return (
     <WorkspaceLayout
@@ -81,20 +87,23 @@ export function AnalyticsDashboard() {
                 className="mt-1 truncate text-sm text-muted-foreground"
                 role="status"
               >
-                {isUpdatingPeriod
-                  ? "Actualizando periodo…"
-                  : "Vista operativa de proyectos, tasks, COR y evaluaciones."}
+                {costsTab
+                  ? "Gasto estimado en modelos de IA por periodo, modelo, agente y usuario."
+                  : isUpdatingPeriod
+                    ? "Actualizando periodo…"
+                    : "Vista operativa de proyectos, tasks, COR y evaluaciones."}
               </p>
             </div>
             <AnalyticsPeriodPicker
-              period={loadingBackfill ? analyticsPeriod("all", today) : period}
+              period={periodLocked ? analyticsPeriod("all", today) : period}
               anchor={anchor}
               today={today}
-              disabled={loadingBackfill}
+              disabled={periodLocked}
               onSelect={selectPeriod}
             />
           </div>
-          {loadingBackfill && (
+          <AnalyticsTabs tab={tab} onSelect={selectTab} />
+          {periodLocked && (
             <p
               id="analytics-period-status"
               className="text-xs text-muted-foreground"
@@ -104,12 +113,30 @@ export function AnalyticsDashboard() {
             </p>
           )}
 
-          <AnalyticsOverview
-            analytics={analytics}
-            periodType={displayedPeriodType}
-            loadingBackfill={loadingBackfill}
-            onSelectYear={(yearStart) => selectPeriod("year", yearStart)}
-          />
+          {costsTab ? (
+            <div
+              role="tabpanel"
+              id="analytics-panel-gasto"
+              aria-labelledby="analytics-tab-gasto"
+              className="space-y-6"
+            >
+              <CostOverview period={period} today={today} />
+            </div>
+          ) : analytics?.canAccess ? (
+            <div
+              role="tabpanel"
+              id="analytics-panel-operacion"
+              aria-labelledby="analytics-tab-operacion"
+              className="space-y-6"
+            >
+              <AnalyticsOverview
+                analytics={analytics}
+                periodType={displayedPeriodType}
+                loadingBackfill={loadingBackfill}
+                onSelectYear={(yearStart) => selectPeriod("year", yearStart)}
+              />
+            </div>
+          ) : null}
         </div>
       </div>
     </WorkspaceLayout>
