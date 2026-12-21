@@ -13,6 +13,7 @@ import {
 } from "../analytics/calendar";
 import { periodTypeValidator } from "../analytics/tables";
 import { canUserAccessAnalytics } from "../lib/analyticsAccess";
+import { llmAgentLabel } from "../llmUsage/labels";
 import { llmModelLabel } from "../llmUsage/pricing";
 import { normalizeUsageUserId } from "../llmUsage/record";
 
@@ -170,7 +171,7 @@ export const getCostDashboard = query({
       },
       trend: chart,
       byModel: models.rows.map(([id, m]) => summarize(id, llmModelLabel(id), m)),
-      byAgent: agents.rows.map(([id, m]) => summarize(id, id, m)),
+      byAgent: agents.rows.map(([id, m]) => summarize(id, llmAgentLabel(id), m)),
       byUser: userRows,
       byProvider: providers.rows.map(([id, m]) => summarize(id, providerLabels[id] ?? id, m)),
       othersCount: { models: models.others, agents: agents.others, users: users.others },
