@@ -1,12 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
-import { useMutation, usePaginatedQuery } from "convex/react";
 import { useRouter } from "next/navigation";
-import { api } from "@/convex/_generated/api";
 import { analyticsPeriod } from "@/convex/analytics/calendar";
-import { LoadingScreen } from "../LoadingScreen";
-import { WorkspaceLayout } from "../WorkspaceLayout";
+import { WorkspaceContentLoader } from "../LoadingScreen";
 import { AnalyticsOverview } from "./AnalyticsOverview";
 import { AnalyticsPeriodPicker } from "./AnalyticsPeriodPicker";
 import { AnalyticsTabs } from "./AnalyticsTabs";
@@ -28,16 +25,6 @@ export function AnalyticsDashboard() {
     today,
     selectPeriod,
   } = useAnalyticsDashboard();
-  const {
-    results: threads,
-    status: threadsStatus,
-    loadMore,
-  } = usePaginatedQuery(
-    api.messaging.threads.getMyThreads,
-    {},
-    { initialNumItems: 20 },
-  );
-  const createThread = useMutation(api.messaging.threads.createThread);
 
   useEffect(() => {
     if (analyticsAccess && !analyticsAccess.canAccess) {
@@ -45,38 +32,19 @@ export function AnalyticsDashboard() {
     }
   }, [analyticsAccess, router]);
 
-  const handleNewThread = async () => {
-    await createThread({
-      title: `Nuevo chat • ${new Date().toLocaleString()}`,
-    });
-    router.push("/workspace");
-  };
-
-  const handleSelectThread = () => {
-    router.push("/workspace");
-  };
-
   const costsTab = tab === "gasto";
   if (
     analyticsAccess === undefined ||
-    threadsStatus === "LoadingFirstPage" ||
     !analyticsAccess.canAccess ||
     (!costsTab && (analytics === undefined || !analytics.canAccess))
   ) {
-    return <LoadingScreen />;
+    return <WorkspaceContentLoader />;
   }
   // El gasto no depende de la carga inicial de analíticas operativas.
   const periodLocked = !costsTab && loadingBackfill;
 
   return (
-    <WorkspaceLayout
-      threads={threads}
-      threadsStatus={threadsStatus}
-      loadMoreThreads={loadMore}
-      onNewThread={handleNewThread}
-      onSelectThread={handleSelectThread}
-    >
-      <div className="h-full overflow-y-auto bg-background">
+    <div className="h-full overflow-y-auto bg-background">
         <div className="p-6 space-y-6 max-w-7xl">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0 grow basis-64">
@@ -139,6 +107,5 @@ export function AnalyticsDashboard() {
           ) : null}
         </div>
       </div>
-    </WorkspaceLayout>
   );
 }
