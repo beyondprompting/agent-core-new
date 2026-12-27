@@ -198,6 +198,14 @@ function CostContent({
           </p>
         </AnalyticsPanel>
       </div>
+
+      <div className="flex gap-2 text-xs text-muted-foreground">
+        <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+        <p>
+          Costo estimado con los precios públicos de Google y OpenAI (tier
+          Standard, en USD), aplicados por llamada según la fecha.
+        </p>
+      </div>
     </>
   );
 }
