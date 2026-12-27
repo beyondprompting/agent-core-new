@@ -198,22 +198,6 @@ function CostContent({
           </p>
         </AnalyticsPanel>
       </div>
-
-      <div className="flex gap-2 text-xs text-muted-foreground">
-        <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-        <p>
-          Costo estimado con los precios públicos de Google y OpenAI (tier
-          Standard, en USD), aplicados por llamada según la fecha. No incluye
-          impuestos, créditos ni descuentos de la factura.
-          {costs.tracking.liveSince
-            ? costs.tracking.backfillDone
-              ? ` Registro en vivo desde el ${formatDate(costs.tracking.liveSince)}; lo anterior proviene del histórico de mensajes.`
-              : ` Registro en vivo desde el ${formatDate(costs.tracking.liveSince)}. El histórico previo todavía no se cargó (backfill pendiente).`
-            : " Datos cargados desde el histórico de mensajes."}
-          {unpriced > 0 &&
-            ` ${formatNumber(unpriced)} llamadas usaron un modelo sin precio cargado y suman $0.`}
-        </p>
-      </div>
     </>
   );
 }
