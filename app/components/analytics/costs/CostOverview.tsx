@@ -185,11 +185,6 @@ function CostContent({
             total={summary.costUsd}
             others={costs.othersCount.users}
           />
-          <p className="mt-3 text-xs text-muted-foreground">
-            Atribuido al dueño del chat, la evaluación o la acción de QA Visual.
-            Los procesos sin usuario (como títulos automáticos) no aparecen
-            aquí.
-          </p>
         </AnalyticsPanel>
         <AnalyticsPanel title="Proveedor">
           <CostBarList items={costs.byProvider} total={summary.costUsd} />
