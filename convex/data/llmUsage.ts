@@ -19,7 +19,10 @@ import { normalizeUsageUserId } from "../llmUsage/record";
 
 type Rollup = Doc<"llmUsageRollups">;
 type Dimension = Rollup["dimension"];
-type Range = { periodType: "day" | "month"; from: string; to: string };
+type Range =
+  | { periodType: Rollup["periodType"]; periodKey: string }
+  | { periodType: "day" | "month"; from: string; to: string };
+type SeriesRange = { periodType: "day" | "month"; from: string; to: string };
 
 const metricKeys = [
   "calls", "unpricedCalls", "inputTokens", "cachedInputTokens", "outputTokens", "reasoningTokens",
@@ -34,21 +37,24 @@ function addMetrics(target: Metrics, row: Metrics) {
   return target;
 }
 
-/** Rango de filas de rollup (día o mes, `to` exclusivo) que cubre el periodo elegido. */
+/** Selector de filas de rollup que cubre el periodo elegido. */
 function periodRange({ periodType, periodKey }: AnalyticsPeriod): Range {
   switch (periodType) {
-    case "day": return { periodType: "day", from: periodKey, to: addAnalyticsDays(periodKey, 1) };
+    case "day": return { periodType: "day", periodKey };
     case "week": return { periodType: "day", from: periodKey, to: addAnalyticsDays(periodKey, 7) };
-    case "month": return { periodType: "month", from: periodKey, to: shiftAnalyticsPeriod({ periodType, periodKey }, 1) };
-    case "year": return { periodType: "month", from: periodKey, to: shiftAnalyticsPeriod({ periodType, periodKey }, 1) };
-    case "all": return { periodType: "month", from: "0000-01-01", to: "9999-12-31" };
+    case "month": return { periodType: "month", periodKey };
+    case "year": return { periodType: "year", periodKey };
+    case "all": return { periodType: "all", periodKey: "all" };
   }
 }
 
 async function readRows(ctx: QueryCtx, dimension: Dimension, range: Range) {
-  return await ctx.db.query("llmUsageRollups").withIndex("by_period_dimension", (q) =>
-    q.eq("periodType", range.periodType).eq("dimension", dimension)
-      .gte("periodKey", range.from).lt("periodKey", range.to)).collect();
+  return await ctx.db.query("llmUsageRollups").withIndex("by_period_dimension", (q) => {
+    const base = q.eq("periodType", range.periodType).eq("dimension", dimension);
+    return "periodKey" in range
+      ? base.eq("periodKey", range.periodKey)
+      : base.gte("periodKey", range.from).lt("periodKey", range.to);
+  }).collect();
 }
 
 async function totals(ctx: QueryCtx, range: Range) {
@@ -78,16 +84,18 @@ function summarize(entityId: string, label: string, metrics: Metrics) {
 /** Buckets del gráfico: días para día/semana/mes, meses para año e histórico. */
 async function trend(ctx: QueryCtx, period: AnalyticsPeriod, today: string) {
   const { periodType, periodKey } = period;
-  let range: Range;
+  let range: SeriesRange;
   if (periodType === "day") {
     range = { periodType: "day", from: addAnalyticsDays(periodKey, -13), to: addAnalyticsDays(periodKey, 1) };
   } else if (periodType === "month") {
     range = { periodType: "day", from: periodKey, to: shiftAnalyticsPeriod(period, 1) };
+  } else if (periodType === "year") {
+    range = { periodType: "month", from: periodKey, to: shiftAnalyticsPeriod(period, 1) };
   } else if (periodType === "all") {
     range = { periodType: "month", from: analyticsPeriod("month", analyticsFirstDay).periodKey,
       to: shiftAnalyticsPeriod(analyticsPeriod("month", today), 1) };
   } else {
-    range = periodRange(period);
+    range = { periodType: "day", from: periodKey, to: addAnalyticsDays(periodKey, 7) };
   }
   const rows = await readRows(ctx, "total", range);
   const byKey = new Map(rows.map((row) => [row.periodKey, row]));

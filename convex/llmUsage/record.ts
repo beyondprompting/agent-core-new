@@ -79,6 +79,8 @@ function rollupKeys(event: LlmUsageEvent): RollupKey[] {
   const periods = [
     { periodType: "day" as const, periodKey: day },
     { periodType: "month" as const, periodKey: `${day.slice(0, 7)}-01` },
+    { periodType: "year" as const, periodKey: `${day.slice(0, 4)}-01-01` },
+    { periodType: "all" as const, periodKey: "all" },
   ];
   const userId = normalizeUsageUserId(event.userId);
   const entities = [

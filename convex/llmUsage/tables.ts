@@ -7,7 +7,12 @@ export const llmUsageOriginValidator = v.union(
   v.literal("backfill_agent"),
   v.literal("backfill_qa_visual"),
 );
-export const llmRollupPeriodValidator = v.union(v.literal("day"), v.literal("month"));
+export const llmRollupPeriodValidator = v.union(
+  v.literal("day"),
+  v.literal("month"),
+  v.literal("year"),
+  v.literal("all"),
+);
 export const llmRollupDimensionValidator = v.union(
   v.literal("total"), v.literal("model"), v.literal("agent"), v.literal("user"), v.literal("provider"),
 );
@@ -62,8 +67,8 @@ export const llmUsageTables = {
     .index("by_rolled_up", ["rolledUp"]),
 
   /**
-   * Agregados por día y por mes (zona America/Guayaquil, igual que el resto de analíticas).
-   * Semana = 7 días; año e histórico = suma de meses.
+   * Agregados por día, mes, año e histórico (zona America/Guayaquil, igual que el resto de
+   * analíticas). Semana = suma de 7 días; día, mes, año e histórico leen su rollup directo.
    */
   llmUsageRollups: defineTable({
     periodType: llmRollupPeriodValidator,
